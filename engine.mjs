@@ -1,0 +1,5 @@
+export const initial=()=>({balance:50,positions:[],history:[]});
+export const money=n=>Math.round(n*100)/100;
+export function quote(state,price){const pnl=p=>money((price-p.entry)*p.direction*p.lots*100);return {pnl,total:money(state.positions.reduce((s,p)=>s+pnl(p),0)),equity:money(state.balance+state.positions.reduce((s,p)=>s+pnl(p),0))}}
+export function open(state,price,lots,loss,direction){if(!Number.isFinite(price)||price<=0||lots!==.01||!Number.isFinite(loss)||loss<.1||loss>10||state.positions.length>=3||state.balance<=0)throw Error('Invalid order or limit reached');state.positions.push({entry:price,lots,loss,direction});}
+export function settle(state,price,all=false){const keep=[];for(const p of state.positions){const raw=money((price-p.entry)*p.direction*p.lots*100);if(all||raw<=-p.loss){const result=money(Math.max(-state.balance,raw));state.balance=money(state.balance+result);state.history.unshift({direction:p.direction,result,price});}else keep.push(p)}state.positions=keep;return state}
