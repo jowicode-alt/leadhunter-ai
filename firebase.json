@@ -9,15 +9,6 @@
       ".github/**",
       "package.json",
       "bridge/**"
-    ],
-    "rewrites": [
-      {
-        "source": "/api/**",
-        "run": {
-          "serviceId": "jowi-mt5-api",
-          "region": "us-central1"
-        }
-      }
     ]
   }
 }
