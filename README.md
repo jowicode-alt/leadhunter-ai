@@ -1,9 +1,38 @@
 # Jowi PrimeBot
 
-Workflow: Create account → Connect MT5 → Run bot. No payment requirement.
+PrimeBot's current flow is account creation → connect your own Exness Trading API account → verify account data. There is no subscription or payment step.
 
-Email/password registration and login are implemented with Firebase Authentication. Enable Email/Password in Firebase Authentication and configure the repository secret FIREBASE_WEB_API_KEY from the Firebase web app configuration. Deployments intentionally fail without it. Existing Firebase hosting service account secret is also required.
+## Current integration stage
 
-MT5 connection and execution are not implemented. No broker credentials are collected and no real orders can be placed. Next: implement isolated authenticated broker backend, verify demo read-only connection, then risk controls and execution.
+- Firebase email/password sign-in.
+- Authenticated, user-initiated Exness read-only connection through the Cloudflare Worker.
+- Exness API requests are signed server-side with Ed25519.
+- The private signing key is sent only over HTTPS for the connection request, used in memory, and not persisted by this Worker.
+- The connection endpoint reads account configuration only. It does not place, change or cancel orders.
+- Automated trading remains disabled.
 
-Firebase Hosting project: leadhunter-ai-8ac33. Run npm test before deployment.
+## Required setup before connecting
+
+1. In Firebase project `leadhunter-ai-8ac33`, create or open the Web app and copy its Web API key.
+2. Put that key into `config.js` as `firebaseConfig.apiKey` so the website can sign users in. This key is a Firebase client configuration value, not a broker credential.
+3. In Cloudflare, open Worker `leadhunter-ai` → Settings → Variables and Secrets. Add `FIREBASE_WEB_API_KEY` as an encrypted secret using the same Firebase Web API key. The Worker uses it to validate Firebase sign-in tokens before accepting a broker connection.
+4. Ensure Firebase Authentication has Email/Password enabled.
+5. In Exness Key Management, create a Trading API key with read-only access to the intended trading account. Copy the API key identifier, the private signing key, account number, and HTTPS discovery host shown in the DNS widget. Do not put the private key in GitHub, source code, or chat.
+6. Deploy the Worker after setting the secret. The website is hosted separately on Firebase Hosting; deploy the latest repository web files there after the Firebase config is set.
+
+## Connect from the website
+
+Sign in, enter the Exness account number, API key identifier, private signing key and discovery HTTPS host, then select **Verify Exness connection (read-only)**. The private key field is cleared after the request. Credentials are not stored by this endpoint, so a future verification requires entering them again.
+
+The Worker accepts broker requests only from authenticated Firebase users and the configured Firebase Hosting origin. It checks the account access point returned by Exness against trusted HTTPS Exness domains and does not follow redirects.
+
+## Tests
+
+Run `npm test`. Tests include the existing paper-engine checks plus an Ed25519 signature test vector and Exness host validation.
+
+## Important limitations
+
+- Standard MT4/MT5 accounts are not supported by the Exness Trading API; use an eligible Exness platform-based trading account. See the [Exness API eligibility guide](https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API).
+- No 24/7 worker loop is running. This is a user-initiated connection request.
+- No trading endpoint, order execution, strategy automation, persistent credential vault or multi-account database has been implemented.
+- Cloudflare Worker quotas and Firebase service limits still apply.
