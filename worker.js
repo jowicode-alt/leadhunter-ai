@@ -109,6 +109,60 @@ export default {
         return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
       }
     }
+    if (request.method === "POST" && url.pathname === "/api/exness/ticks") {
+      try {
+        await requireFirebaseUser(request, env);
+        const input = await request.json();
+        const accountId = String(input.accountId || "").trim();
+        const apiKey = String(input.apiKey || "").trim();
+        const keyText = String(input.privateKey || "").trim();
+        const instrument = String(input.instrument || "").trim().toUpperCase();
+        const symbols = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
+        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) throw Object.assign(new Error("Invalid broker credentials or instrument."), {status:400});
+        const key = await importExnessPrivateKey(keyText);
+        const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
+        if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
+        const host = trustedExnessHost(discovery.access_point);
+        const path = "/v1/server-events/accounts/" + encodeURIComponent(accountId) + "/ws/ticks";
+        const headers = await signExnessGet(path, apiKey, key);
+        headers.set("Upgrade", "websocket");
+        const upstream = await fetch(host + path, {headers, redirect:"manual"});
+        const socket = upstream.webSocket;
+        if (!socket) throw Object.assign(new Error("Exness did not accept the tick connection (HTTP " + upstream.status + ")."), {status:502});
+        socket.accept();
+        const stream = new TransformStream();
+        const writer = stream.writable.getWriter();
+        const encoder = new TextEncoder();
+        let closed = false;
+        let pending = 0;
+        let queue = Promise.resolve();
+        const send = (event, data) => {
+          if (closed) return;
+          if (++pending > 64) { finish(); return; }
+          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n"))).catch(finish).finally(() => pending--);
+        };
+        const finish = () => {
+          if (closed) return;
+          closed = true;
+          clearTimeout(timeout);
+          try { socket.close(1000, "Stream ended"); } catch {}
+          queue.finally(() => writer.close().catch(() => {}));
+        };
+        const timeout = setTimeout(finish, 55000);
+        request.signal.addEventListener("abort", finish, {once:true});
+        socket.addEventListener("message", e => {
+          try {
+            const m = JSON.parse(e.data);
+            if (m.event_type === "tick" || m.event_type === "ticks" || (m.instrument === instrument && m.bid !== undefined && m.ask !== undefined)) send("tick", m);
+            else if (m.error || m.status === "error") { send("stream-error", {message:"Exness rejected the tick subscription."}); finish(); }
+          } catch { send("stream-error", {message:"Invalid Exness stream message."}); finish(); }
+        });
+        socket.addEventListener("close", finish);
+        socket.addEventListener("error", finish);
+        socket.send(JSON.stringify({id:crypto.randomUUID(),subscribe:{event:"ticks",instruments:[instrument],"send-last-ticks-on-subscribe":true}}));
+        return new Response(stream.readable,{headers:{"content-type":"text/event-stream","cache-control":"no-store","access-control-allow-origin":origin||APP_ORIGIN,"vary":"Origin"}});
+      } catch(error) { return json({error:error.message||"Could not start tick stream."},error.status||502,origin||APP_ORIGIN); }
+    }
     if (request.method === "POST" && url.pathname === "/api/exness/positions") {
       try {
         await requireFirebaseUser(request, env);
