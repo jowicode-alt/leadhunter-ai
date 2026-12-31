@@ -93,6 +93,20 @@ function recordAnalysis(instrument,timeframe,a){
  if(!open&&['BUY','SELL'].includes(signal)&&Number.isFinite(sl)&&Number.isFinite(tp)&&sl>0&&tp>0&&(signal==='BUY'?sl<price&&price<tp:tp<price&&price<sl)){j.trades.push({instrument,timeframe,side:signal,entry:price,sl,tp,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});j.trades=j.trades.slice(-200);}
  writeJournal(j);
 }
+// Sampled-candle paper simulation only. Contract multipliers are assumptions, not broker specifications.
+function paperRule(pair){return pair==='XAUUSD'?{count:1,tp:1,sl:3,tf:'M1',contract:100}:pair==='BTCUSD'?{count:2,tp:.2,sl:2,tf:'M1',contract:1}:{count:5,tp:.1,sl:1,tf:'M5',contract:100000};}
+function paperCycle(pair,a){
+ const key=journalKey();if(!key)return {losses:0,stopped:false,open:0};
+ const j=readJournal(),rule=paperRule(pair),price=Number(a.entry),signal=a.signal;
+ j.paper=j.paper||{};const state=j.paper[pair]||(j.paper[pair]={losses:0,stopped:false});
+ if(!Number.isFinite(price)||price<=0)return {...state,open:0};
+ const pnl=t=>{const raw=(price-t.entry)*(t.side==='BUY'?1:-1)*.01*rule.contract;return ['USDJPY','USDCHF','USDCAD'].includes(pair)?raw/price:raw;};
+ const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN');
+ for(const t of open){const profit=pnl(t);if(profit>=rule.tp||profit<=-rule.sl){t.status=profit>=rule.tp?'TP':'SL';t.exit=price;t.profit=Number(profit.toFixed(4));t.closedAt=a.analyzedAt||new Date().toISOString();state.losses=profit<0?state.losses+1:0;if(state.losses>=3){state.stopped=true;break;}}}
+ const remaining=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;
+ if(!state.stopped&&['BUY','SELL'].includes(signal)){for(let n=remaining;n<rule.count;n++){j.trades.push({paperRule:true,instrument:pair,timeframe:rule.tf,side:signal,entry:price,lot:.01,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});}}
+ j.trades=j.trades.slice(-200);writeJournal(j);return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
+}
 function signalAlert(instrument,signal){
  const key=instrument+'-'+$('timeframe').value,old=previousSignals.get(key);previousSignals.set(key,signal);
  if(!old||old===signal||signal==='WAIT')return;
@@ -115,10 +129,10 @@ $('start-bot').onclick=()=>{
   if(!monitoring||generation!==monitorGeneration)return;
   if(document.hidden){$('bot-status').textContent='Monitoring paused while this page is hidden.';monitorTimer=setTimeout(cycle,10000);return;}
   $('bot-status').textContent='Monitoring '+pair+'. No orders will be placed.';
-  const run=epoch,timeframe=$('timeframe').value;
-  try{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){recordAnalysis(pair,timeframe,result.analysis);signalAlert(pair,result.analysis.signal);$('bot-status').textContent=pair+' · '+result.analysis.signal+' · '+new Date().toLocaleTimeString()+' · No orders placed.';}}catch(e){$('bot-status').textContent=e.message||'Monitoring scan failed.';}
+  const run=epoch,timeframe=paperRule(pair).tf;
+  try{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){const p=paperCycle(pair,result.analysis);signalAlert(pair,result.analysis.signal);if(p.stopped){stopMonitoring();$('bot-status').textContent='Paper trading stopped: 3 consecutive losses. Remaining simulated positions: '+p.open+'. No real orders.';return;}$('bot-status').textContent=pair+' · '+timeframe+' · '+p.open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}catch(e){$('bot-status').textContent=e.message||'Monitoring scan failed.';}
   if(!monitoring||generation!==monitorGeneration)return;
-  $('bot-status').textContent=pair+' · Next check in 60 seconds. No orders placed.';
+  $('bot-status').textContent+=' Next check in 60 seconds.';
   monitorTimer=setTimeout(cycle,60000);
  };
  cycle();
