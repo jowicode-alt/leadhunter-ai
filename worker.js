@@ -123,7 +123,7 @@ export default {
         const timeframe = String(input.timeframe || "").trim().toUpperCase();
         const durations = { S1:1, S5:5, S15:15, M1:60, M3:180, M5:300, M10:600, M15:900, M30:1800, H1:3600, H2:7200, H4:14400, D1:86400, W1:604800, MN:2592000 };
         if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) throw Object.assign(new Error("Enter the Exness API key identifier."), { status: 400 });
-        if (!/^\\d{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
+        if (!/^[0-9]{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
         if (!privateKeyText || privateKeyText.length > 4096) throw Object.assign(new Error("Re-enter your Exness private signing key for this analysis."), { status: 400 });
         if (!/^[A-Z0-9._-]{1,11}$/.test(instrument)) throw Object.assign(new Error("Enter a valid Exness instrument symbol, such as EURUSD."), { status: 400 });
         if (!Object.hasOwn(durations, timeframe)) throw Object.assign(new Error("Choose a supported timeframe."), { status: 400 });
