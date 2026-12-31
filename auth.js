@@ -100,12 +100,12 @@ function paperCycle(pair,a){
  const j=readJournal(),rule=paperRule(pair),price=Number(a.entry),signal=a.signal;
  j.paper=j.paper||{};const state=j.paper[pair]||(j.paper[pair]={losses:0,stopped:false});
  if(!Number.isFinite(price)||price<=0)return {...state,open:0};
- const pnl=t=>{const raw=(price-t.entry)*(t.side==='BUY'?1:-1)*.01*rule.contract;return ['USDJPY','USDCHF','USDCAD'].includes(pair)?raw/price:raw;};
+ const pnl=t=>{const raw=(price-t.entry)*(t.side==='BUY'?1:-1)*.01*rule.contract;return Number((['USDJPY','USDCHF','USDCAD'].includes(pair)?raw/price:raw).toFixed(4));};
  const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN');
- for(const t of open){const profit=pnl(t);if(profit>=rule.tp||profit<=-rule.sl){t.status=profit>=rule.tp?'TP':'SL';t.exit=price;t.profit=Number(profit.toFixed(4));t.closedAt=a.analyzedAt||new Date().toISOString();state.losses=profit<0?state.losses+1:0;if(state.losses>=3)state.stopped=true;}}
+ for(const t of open){const profit=pnl(t);if(profit>=rule.tp||profit<=-rule.sl){t.status=profit>=rule.tp?'TP':'SL';t.exit=price;t.profit=Number(profit.toFixed(4));t.closedAt=a.analyzedAt||new Date().toISOString();if(profit<0){state.losses=Math.min(3,state.losses+1);if(state.losses===3)state.stopped=true;}else if(!state.stopped){state.losses=0;}}}
  const remaining=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;
  if(!state.stopped&&['BUY','SELL'].includes(signal)){for(let n=remaining;n<rule.count;n++){j.trades.push({paperRule:true,instrument:pair,timeframe:rule.tf,side:signal,entry:price,lot:.01,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});}}
- j.trades=j.trades.slice(-200);writeJournal(j);return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
+ const active=j.trades.filter(t=>t.status==='OPEN');const closed=j.trades.filter(t=>t.status!=='OPEN').slice(-200);j.trades=[...closed,...active];writeJournal(j);return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
 }
 function signalAlert(instrument,signal){
  const key=instrument+'-'+$('timeframe').value,old=previousSignals.get(key);previousSignals.set(key,signal);
