@@ -118,7 +118,7 @@ export default {
         const keyText = String(input.privateKey || "").trim();
         const instrument = String(input.instrument || "").trim().toUpperCase();
         const symbols = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) throw Object.assign(new Error("Invalid broker credentials or instrument."), {status:400});
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) throw Object.assign(new Error("Invalid broker credentials or instrument."), {status:400});
         const key = await importExnessPrivateKey(keyText);
         const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
         if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
@@ -139,7 +139,7 @@ export default {
         const send = (event, data) => {
           if (closed) return;
           if (++pending > 64) { finish(); return; }
-          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n"))).catch(finish).finally(() => pending--);
+          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\\n"))).catch(finish).finally(() => pending--);
         };
         const finish = () => {
           if (closed) return;
