@@ -63,10 +63,10 @@ const riskIds=['risk-percent','risk-reward','risk-max','risk-daily'];
 function loadRisk(){try{const v=JSON.parse(localStorage.getItem('primebot-risk-'+(signedInUser?.uid||''))||'{}');for(const id of riskIds)if(v[id])$(id).value=v[id];}catch{}}
 $('risk-form').onsubmit=e=>{e.preventDefault();try{localStorage.setItem('primebot-risk-'+(signedInUser?.uid||''),JSON.stringify(Object.fromEntries(riskIds.map(id=>[id,$(id).value]))));$('risk-status').textContent='Settings saved.';}catch{$('risk-status').textContent='Could not save settings.';}};
 $('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();};
-let monitoring=false,monitorTimer=null,monitorGeneration=0;
+let monitoring=false,monitorTimer=null,monitorGeneration=0,paperSignal=null,quotePair=null;
 const previousSignals=new Map();
 function stopMonitoring(reset=false){
- monitoring=false;monitorGeneration++;clearTimeout(monitorTimer);monitorTimer=null;
+ monitoring=false;monitorGeneration++;paperSignal=null;clearTimeout(monitorTimer);monitorTimer=null;stopQuotes();
  $('start-bot').querySelector('strong').textContent='START';
  $('start-bot').querySelector('small').textContent='Market monitoring';
  $('start-bot').setAttribute('aria-label','Start market monitoring');
@@ -88,9 +88,6 @@ function recordAnalysis(instrument,timeframe,a){
  if(!['BUY','SELL','WAIT'].includes(signal)||!Number.isFinite(price))return;
  const last=j.history.find(h=>h.instrument===instrument&&h.timeframe===timeframe);
  if(!last||last.signal!==signal){j.history.unshift({instrument,timeframe,signal,entry:price,time:a.analyzedAt||new Date().toISOString()});j.history=j.history.slice(0,200);}
- let open=j.trades.find(t=>t.instrument===instrument&&t.timeframe===timeframe&&t.status==='OPEN');
- if(open){const hitSL=open.side==='BUY'?price<=open.sl:price>=open.sl,hitTP=open.side==='BUY'?price>=open.tp:price<=open.tp;if(hitSL||hitTP){open.status=hitSL?'SL':'TP';open.exit=price;open.closedAt=a.analyzedAt||new Date().toISOString();open=null;}}
- if(!open&&['BUY','SELL'].includes(signal)&&Number.isFinite(sl)&&Number.isFinite(tp)&&sl>0&&tp>0&&(signal==='BUY'?sl<price&&price<tp:tp<price&&price<sl)){j.trades.push({instrument,timeframe,side:signal,entry:price,sl,tp,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});j.trades=j.trades.slice(-200);}
  writeJournal(j);
 }
 // Sampled-candle paper simulation only. Contract multipliers are assumptions, not broker specifications.
@@ -123,7 +120,14 @@ function paperTickExit(pair,bid,ask){
    changed=true;
   }
  }
- if(changed){writeJournal(j);if(state.stopped){stopMonitoring();$('bot-status').textContent='Paper trading stopped: 3 consecutive losses. No real orders.';}}
+ if(changed)writeJournal(j);
+ return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
+}
+function paperTickEntry(pair,signal,bid,ask){
+ if(!monitoring||!['BUY','SELL'].includes(signal)||!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid||!journalKey())return;
+ const j=readJournal(),rule=paperRule(pair);j.paper=j.paper||{};const state=j.paper[pair]||(j.paper[pair]={losses:0,stopped:false});if(state.stopped)return;
+ const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length,entry=signal==='BUY'?ask:bid;if(open>=rule.count)return;
+ for(let n=open;n<rule.count;n++)j.trades.push({paperRule:true,instrument:pair,timeframe:rule.tf,side:signal,entry,lot:.01,status:'OPEN',openedAt:new Date().toISOString()});writeJournal(j);
 }
 async function signalAlert(instrument,signal){
  const key=instrument+'-'+$('timeframe').value,old=previousSignals.get(key);previousSignals.set(key,signal);
@@ -138,7 +142,8 @@ $('start-bot').onclick=()=>{
  if(!signedInUser||!verifiedAccountId||!brokerSession){$('bot-status').textContent='Verify your broker account first.';return;}
  if(marketBusy){$('bot-status').textContent='Wait for the current analysis to finish.';return;}
  const pair=$('bot-pair').value;if(!monitoredMarkets.includes(pair)){$('bot-status').textContent='Select a trading pair first.';return;}
- monitoring=true;const generation=++monitorGeneration;
+ monitoring=true;paperSignal=null;const generation=++monitorGeneration;
+ if(quoteController&&quotePair!==pair)stopQuotes();if(!quoteController)void startQuotes(pair);
  $('start-bot').querySelector('strong').textContent='STOP';
  $('start-bot').querySelector('small').textContent='Market monitoring';
  $('start-bot').setAttribute('aria-label','Stop market monitoring');
@@ -146,9 +151,8 @@ $('start-bot').onclick=()=>{
  const cycle=async()=>{
   if(!monitoring||generation!==monitorGeneration)return;
   if(document.hidden){$('bot-status').textContent='Monitoring paused while this page is hidden.';monitorTimer=setTimeout(cycle,10000);return;}
-  $('bot-status').textContent='Monitoring '+pair+'. No orders will be placed.';
   const run=epoch,timeframe=paperRule(pair).tf;
-  try{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){const p=paperCycle(pair,result.analysis);signalAlert(pair,result.analysis.signal);if(p.stopped){stopMonitoring();$('bot-status').textContent='Paper trading stopped: 3 consecutive losses. Remaining simulated positions: '+p.open+'. No real orders.';return;}$('bot-status').textContent=pair+' · '+timeframe+' · '+p.open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}catch(e){$('bot-status').textContent=e.message||'Monitoring scan failed.';}
+  try{const state=readJournal().paper?.[pair];if(state?.stopped){paperSignal=null;$('bot-status').textContent='Paper entries stopped after 3 losses. Monitoring remaining positions. No real orders.';}else{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){const a=result.analysis;paperSignal={pair,signal:a.signal,time:Date.now()};recordAnalysis(pair,timeframe,a);signalAlert(pair,a.signal);const j=readJournal();const p=j.paper?.[pair]||{losses:0};const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;$('bot-status').textContent=pair+' · '+timeframe+' · '+a.signal+' · '+open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}}catch(e){paperSignal=null;if(run===epoch&&monitoring&&generation===monitorGeneration)$('bot-status').textContent=e.message||'Monitoring scan failed.';}
   if(!monitoring||generation!==monitorGeneration)return;
   $('bot-status').textContent+=' Next check in 60 seconds.';
   monitorTimer=setTimeout(cycle,60000);
@@ -157,12 +161,14 @@ $('start-bot').onclick=()=>{
 };
 
 let quoteController=null;
-function stopQuotes(){quoteController?.abort();quoteController=null;$('quote-test').textContent='Test live prices';}
-$('quote-test').onclick=async()=>{
- if(quoteController){stopQuotes();$('quote-status').textContent='Live-price test stopped.';return;}
- const pair=$('bot-pair').value;
+function stopQuotes(){quoteController?.abort();quoteController=null;quotePair=null;paperSignal=null;$('quote-test').textContent='Test live prices';}
+$('quote-test').onclick=()=>{
+ if(quoteController){if(monitoring){$('quote-status').textContent='Live prices are used by paper monitoring. Press STOP to end monitoring.';return;}stopQuotes();$('quote-status').textContent='Live-price test stopped.';return;}
+ void startQuotes($('bot-pair').value);
+};
+async function startQuotes(pair){
  if(!brokerSession||!signedInUser||!verifiedAccountId||!monitoredMarkets.includes(pair)){$('quote-status').textContent='Verify your account and select a pair first.';return;}
- const controller=new AbortController();quoteController=controller;$('quote-test').textContent='Stop live-price test';$('quote-status').textContent='Connecting to live prices…';
+ const controller=new AbortController();quoteController=controller;quotePair=pair;$('quote-test').textContent='Stop live-price test';$('quote-status').textContent='Connecting to live prices…';
  try{
   let rateRetries=0;
   while(!controller.signal.aborted){
@@ -172,9 +178,9 @@ $('quote-test').onclick=async()=>{
    rateRetries=0;
    if(!response.body)throw new Error('Streaming is unavailable in this browser.');
    $('quote-status').textContent='Connected. Waiting for the first price tick…';const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();let buffer='';
-   try{while(true){const part=await reader.read();if(part.done)break;buffer+=part.value;if(buffer.length>65536)throw new Error('Invalid stream frame.');const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop();for(const frame of frames){const lines=frame.split(/\r?\n/);const event=lines.find(l=>l.startsWith('event:'))?.slice(6).trim();const data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');if(!data){if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';continue;}const m=JSON.parse(data);if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';if(event==='stream-error')throw new Error(m.message||'Tick subscription failed.');if(event==='heartbeat'&&$('quote-status').textContent.includes('Waiting'))$('quote-status').textContent='Connected. Waiting for the first price tick…';if(event==='tick'){const bid=Number(m.bid),ask=Number(m.ask);if(Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid){$('quote-status').textContent=pair+' · BID '+bid+' · ASK '+ask+' · Received '+new Date().toLocaleTimeString()+' · Read-only';if($('bot-pair').value===pair)paperTickExit(pair,bid,ask);}}}}}finally{reader.releaseLock();}
+   try{while(true){const part=await reader.read();if(part.done)break;buffer+=part.value;if(buffer.length>65536)throw new Error('Invalid stream frame.');const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop();for(const frame of frames){const lines=frame.split(/\r?\n/);const event=lines.find(l=>l.startsWith('event:'))?.slice(6).trim();const data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');if(!data){if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';continue;}const m=JSON.parse(data);if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';if(event==='stream-error')throw new Error(m.message||'Tick subscription failed.');if(event==='heartbeat'&&$('quote-status').textContent.includes('Waiting'))$('quote-status').textContent='Connected. Waiting for the first price tick…';if(event==='tick'){const bid=Number(m.bid),ask=Number(m.ask);if(Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid){$('quote-status').textContent=pair+' · BID '+bid+' · ASK '+ask+' · Received '+new Date().toLocaleTimeString()+' · Read-only';if($('bot-pair').value===pair&&monitoring){const state=paperTickExit(pair,bid,ask);if(state?.stopped){paperSignal=null;$('bot-status').textContent='Paper entries stopped after 3 losses. Monitoring '+state.open+' remaining positions. No real orders.';}else if(paperSignal?.pair===pair&&Date.now()-paperSignal.time<70000)paperTickEntry(pair,paperSignal.signal,bid,ask);}}}}}}finally{reader.releaseLock();}
   }
- }catch(e){if(!controller.signal.aborted)$('quote-status').textContent=e.message||'Live-price test failed.';}
+ }catch(e){paperSignal=null;if(!controller.signal.aborted)$('quote-status').textContent=e.message||'Live-price test failed.';}
  finally{if(quoteController===controller)stopQuotes();}
 };
 $('bot-pair').addEventListener('change',stopQuotes);
