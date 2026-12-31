@@ -133,11 +133,11 @@ export default {
         const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
         if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account.");
         const accessHost = trustedExnessHost(discovery.access_point);
-        const from = new Date(Date.now() - durations[timeframe] * 120 * 1000).toISOString();
+        const from = new Date(Date.now() - durations[timeframe] * 50 * 1000).toISOString();
         const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles"
           + "?instrument=" + encodeURIComponent(instrument)
           + "&timeframe=" + encodeURIComponent(timeframe)
-          + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=120";
+          + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=50";
         const data = await exnessRead(accessHost, candlesPath, apiKey, privateKey);
         const analysis = analyzeCandles(data.candles, timeframe);
         analysis.instrument = instrument;
