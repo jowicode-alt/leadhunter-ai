@@ -1,1 +1,49 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jowi PrimeBot</title><link rel="stylesheet" href="style.css"><main><header><div><small>JOWI / TRADING</small><h1>PrimeBot</h1></div><span>PREVIEW</span></header><p>Create account → Connect MT5 → Run bot</p><section><h2>1. Create account</h2><form id="auth-form"><label>Email<input id="email" type="email" autocomplete="email" required></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label><div class="actions"><button id="signup" type="button">Create account</button><button type="submit">Log in</button><button id="logout" type="button" hidden>Log out</button></div></form><p id="auth-status" role="status">Checking authentication…</p></section><section><h2>2. Connect MT5</h2><p>Connect your own broker account. Exness is the first planned integration.</p><label>Broker<select id="broker"><option>Exness</option></select></label><label>Account type<select id="mode"><option>Demo</option><option>Real</option></select></label><p id="connection" role="status">Not connected. The MT5 terminal connects separately.</p><button id="refresh" type="button">Refresh MT5 data</button></section><section><h2>3. Run bot</h2><div class="metrics"><article>Balance<strong>—</strong></article><article>Equity<strong>—</strong></article><article>Floating P/L<strong>—</strong></article></div><p>Automated trading is disabled until account connection and safety checks are verified.</p><button disabled>Start bot</button> <button disabled>Stop bot</button></section><section><h2>Trade activity</h2><p>No connected account or trade history.</p></section><footer>No subscription or payment required. Demo and real account monitoring supported by the bridge. Automated execution is not implemented.</footer></main><script type="module" src="auth.js"></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Jowi PrimeBot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header><div><small>JOWI / TRADING</small><h1>PrimeBot</h1></div><span>EARLY ACCESS</span></header>
+  <p>Create your account → Connect your broker → Configure your bot</p>
+  <section>
+    <h2>1. Your PrimeBot account</h2>
+    <form id="auth-form">
+      <label>Email<input id="email" type="email" autocomplete="email" required></label>
+      <label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <div class="actions"><button id="signup" type="button">Create account</button><button type="submit">Log in</button><button id="logout" type="button" hidden>Log out</button></div>
+    </form>
+    <p id="auth-status" role="status">Checking authentication…</p>
+  </section>
+  <section>
+    <h2>2. Connect your Exness account</h2>
+    <p>Use your own Exness Trading API credentials. They are sent over HTTPS for this connection check only and are not saved by PrimeBot.</p>
+    <form id="connection-form">
+      <label>Exness account number<input id="account-id" inputmode="numeric" autocomplete="off" required></label>
+      <label>API key identifier<input id="api-key" autocomplete="off" autocapitalize="off" required></label>
+      <label>Private signing key<input id="private-key" type="password" autocomplete="off" autocapitalize="off" required></label>
+      <label>Discovery HTTPS host<input id="discovery-host" type="url" placeholder="https://[host-from-Exness-Key-Management]" autocomplete="url" required></label>
+      <button id="connect-exness" type="submit" disabled>Verify Exness connection (read-only)</button>
+    </form>
+    <p id="connection" role="status">Sign in before connecting a broker.</p>
+  </section>
+  <section>
+    <h2>3. Account information</h2>
+    <div class="metrics">
+      <article>Balance<strong id="balance">—</strong></article>
+      <article>Equity<strong id="equity">—</strong></article>
+      <article>Currency<strong id="currency">—</strong></article>
+    </div>
+    <p id="account-meta">No verified broker account yet.</p>
+    <p>Automated trading is not enabled. This connection check only reads account information and cannot place orders.</p>
+  </section>
+  <section><h2>Trade activity</h2><p>No trading activity is connected.</p></section>
+  <footer>No subscription or payment required. Broker credentials are not stored by this connection endpoint. Keep your private signing key confidential.</footer>
+</main>
+<script type="module" src="auth.js"></script>
+</body>
+</html>
