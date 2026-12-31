@@ -14,3 +14,6 @@ $('auth-form').onsubmit=e=>{e.preventDefault();run(async()=>{const [email,passwo
 $('logout').onclick=()=>run(()=>signOut(auth));
 onAuthStateChanged(auth,user=>{const signed=!!user;fields.forEach(x=>x.disabled=signed);$('signup').hidden=$('auth-form').querySelector('[type=submit]').hidden=signed;$('logout').hidden=!signed;$('password').value='';message(signed?'Signed in as '+user.email:'Sign in or create an account. MT5 connection is not yet available.')});
 }catch(e){message(e.message)}
+
+async function refreshSnapshot(){try{if(!auth?.currentUser)throw Error('Sign in first.');const token=await auth.currentUser.getIdToken();const response=await fetch('/api/snapshot',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok)throw Error('No fresh MT5 snapshot.');const d=await response.json();$('balance').textContent=d.balance+' '+d.currency;$('equity').textContent=d.equity+' '+d.currency;$('pnl').textContent=d.profit+' '+d.currency;$('connection').textContent=(d.demo?'Demo':'Real')+' · '+d.symbol+' · Bid '+d.bid+' · Ask '+d.ask;}catch(e){$('connection').textContent=e.message;}}
+$('refresh').onclick=refreshSnapshot;
