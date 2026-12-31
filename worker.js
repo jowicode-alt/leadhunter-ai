@@ -116,7 +116,7 @@ export default {
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid broker credentials."), {status:400});
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid broker credentials."), {status:400});
         const key = await importExnessPrivateKey(keyText);
         const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
         if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
