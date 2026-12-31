@@ -102,7 +102,7 @@ function paperCycle(pair,a){
  if(!Number.isFinite(price)||price<=0)return {...state,open:0};
  const pnl=t=>{const raw=(price-t.entry)*(t.side==='BUY'?1:-1)*.01*rule.contract;return ['USDJPY','USDCHF','USDCAD'].includes(pair)?raw/price:raw;};
  const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN');
- for(const t of open){const profit=pnl(t);if(profit>=rule.tp||profit<=-rule.sl){t.status=profit>=rule.tp?'TP':'SL';t.exit=price;t.profit=Number(profit.toFixed(4));t.closedAt=a.analyzedAt||new Date().toISOString();state.losses=profit<0?state.losses+1:0;if(state.losses>=3){state.stopped=true;break;}}}
+ for(const t of open){const profit=pnl(t);if(profit>=rule.tp||profit<=-rule.sl){t.status=profit>=rule.tp?'TP':'SL';t.exit=price;t.profit=Number(profit.toFixed(4));t.closedAt=a.analyzedAt||new Date().toISOString();state.losses=profit<0?state.losses+1:0;if(state.losses>=3)state.stopped=true;}}
  const remaining=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;
  if(!state.stopped&&['BUY','SELL'].includes(signal)){for(let n=remaining;n<rule.count;n++){j.trades.push({paperRule:true,instrument:pair,timeframe:rule.tf,side:signal,entry:price,lot:.01,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});}}
  j.trades=j.trades.slice(-200);writeJournal(j);return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
