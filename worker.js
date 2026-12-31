@@ -139,7 +139,7 @@ export default {
         const send = (event, data) => {
           if (closed) return;
           if (++pending > 64) { finish(); return; }
-          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\\n"))).catch(finish).finally(() => pending--);
+          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"))).catch(finish).finally(() => pending--);
         };
         const finish = () => {
           if (closed) return;
