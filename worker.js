@@ -1,4 +1,5 @@
 import { importExnessPrivateKey, signExnessGet, trustedExnessHost } from "./exness-api.js";
+import { analyzeCandles } from "./strategy.mjs";
 
 const PROJECT_ID = "leadhunter-ai-8ac33";
 const APP_ORIGIN = "https://leadhunter-ai-8ac33.web.app";
@@ -106,6 +107,43 @@ export default {
         return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Read-only Exness account verification succeeded. No orders were placed." });
       } catch (error) {
         return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
+      }
+    }
+    if (request.method === "POST" && url.pathname === "/api/exness/analyze") {
+      try {
+        await requireFirebaseUser(request, env);
+        if (!request.headers.get("content-type")?.includes("application/json")) throw Object.assign(new Error("Send analysis details as JSON."), { status: 415 });
+        const length = Number(request.headers.get("content-length") || 0);
+        if (length > 12000) throw Object.assign(new Error("Analysis request is too large."), { status: 413 });
+        const input = await request.json();
+        const apiKey = String(input.apiKey || "").trim();
+        const privateKeyText = String(input.privateKey || "").trim();
+        const accountId = String(input.accountId || "").trim();
+        const instrument = String(input.instrument || "").trim().toUpperCase();
+        const timeframe = String(input.timeframe || "").trim().toUpperCase();
+        const durations = { S1:1, S5:5, S15:15, M1:60, M3:180, M5:300, M10:600, M15:900, M30:1800, H1:3600, H2:7200, H4:14400, D1:86400, W1:604800, MN:2592000 };
+        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) throw Object.assign(new Error("Enter the Exness API key identifier."), { status: 400 });
+        if (!/^\\d{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
+        if (!privateKeyText || privateKeyText.length > 4096) throw Object.assign(new Error("Re-enter your Exness private signing key for this analysis."), { status: 400 });
+        if (!/^[A-Z0-9._-]{1,11}$/.test(instrument)) throw Object.assign(new Error("Enter a valid Exness instrument symbol, such as EURUSD."), { status: 400 });
+        if (!Object.hasOwn(durations, timeframe)) throw Object.assign(new Error("Choose a supported timeframe."), { status: 400 });
+        const discoveryHost = trustedExnessHost(String(input.discoveryHost || ""));
+        const privateKey = await importExnessPrivateKey(privateKeyText);
+        const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId);
+        const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
+        if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account.");
+        const accessHost = trustedExnessHost(discovery.access_point);
+        const from = new Date(Date.now() - durations[timeframe] * 120 * 1000).toISOString();
+        const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles"
+          + "?instrument=" + encodeURIComponent(instrument)
+          + "&timeframe=" + encodeURIComponent(timeframe)
+          + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=120";
+        const data = await exnessRead(accessHost, candlesPath, apiKey, privateKey);
+        const analysis = analyzeCandles(data.candles, timeframe);
+        analysis.instrument = instrument;
+        return json({ success: true, broker: "Exness", accountId, analysis, message: "Market analysis completed. No orders were placed." });
+      } catch (error) {
+        return json({ error: error.message || "Market analysis failed." }, error.status || 502, origin || APP_ORIGIN);
       }
     }
     if (url.pathname.startsWith("/api/")) return json({ error: "API endpoint not found." }, 404);
