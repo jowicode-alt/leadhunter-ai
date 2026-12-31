@@ -4,5 +4,8 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-17",
   "workers_dev": true,
+  "vars": {
+    "FIREBASE_WEB_API_KEY": "AIzaSyD7Z0zWtLU3ZGvfa67En5eKt9NNFQlC40Q"
+  },
   "observability": { "enabled": true }
 }
