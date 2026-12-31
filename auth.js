@@ -8,7 +8,7 @@ function finishBoot(){if(!booting)return;booting=false;$('startup-screen').hidde
 const vault=(()=>{const db=()=>new Promise((resolve,reject)=>{const r=indexedDB.open('primebot-vault',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});const key=async()=>{const d=await db();const get=()=>new Promise((resolve,reject)=>{const t=d.transaction('keys');const r=t.objectStore('keys').get('broker');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});let k=await get();if(!k){k=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await new Promise((resolve,reject)=>{const t=d.transaction('keys','readwrite');t.objectStore('keys').put(k,'broker');t.oncomplete=resolve;t.onerror=()=>reject(t.error);});}return k;};const bytes=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));const encode=x=>btoa(String.fromCharCode(...new Uint8Array(x)));return {async save(uid,payload){const k=await key(),iv=crypto.getRandomValues(new Uint8Array(12));const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(payload)));localStorage.setItem('primebot-broker-'+uid,JSON.stringify({iv:encode(iv),data:encode(data)}));},async load(uid){const raw=localStorage.getItem('primebot-broker-'+uid);if(!raw)return null;const v=JSON.parse(raw),k=await key();const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.data));return JSON.parse(new TextDecoder().decode(data));},clear(uid){if(uid)localStorage.removeItem('primebot-broker-'+uid);}};})();let restorePending=false,marketBusy=false;
 function setMarketBusy(busy){marketBusy=busy;$('scan-markets').disabled=busy||!verifiedAccountId;$('analyze-market').disabled=busy||!verifiedAccountId;$('timeframe').disabled=busy;}
 document.querySelector('footer').hidden=true;
-const pages=['login','connect','dashboard','market','signals','paper','activity'];
+const pages=['login','connect','dashboard','market','signals','paper','activity','risk'];
 function showPage(page,write=true){
   if(booting)return;
   if(!pages.includes(page))page='dashboard';
@@ -36,7 +36,7 @@ window.addEventListener('hashchange',()=>showPage(location.hash.slice(1),false))
 function friendly(e){return ({'auth/email-already-in-use':'This email is already registered. Log in instead.','auth/invalid-credential':'Incorrect email or password.','auth/invalid-email':'Enter a valid email address.','auth/weak-password':'Choose a stronger password.','auth/operation-not-allowed':'Email/password sign-in is not enabled.','auth/network-request-failed':'Network error. Check your connection.'})[e.code]||e.message||'Authentication failed.';}
 const monitoredMarkets=['EURUSD','GBPUSD','USDJPY','USDCHF','AUDUSD','USDCAD','NZDUSD','XAUUSD','BTCUSD'];
 function clearAnalysis(){$('signal').textContent=$('signal-entry').textContent=$('signal-rsi').textContent='—';$('signal-levels').textContent='Stop-loss and take-profit levels will appear when a confirmed signal is detected.';}
-function clearSession(){stopMonitoring(true);epoch++;setMarketBusy(false);$('scan-markets').disabled=true;$('market-results').replaceChildren();$('market-scan-status').textContent='Verify your account to scan all markets.';$('live-status').textContent='OFFLINE';$('open-trades').replaceChildren();$('trades-status').textContent='No open trades loaded.';brokerSession=null;verifiedAccountId=null;renderJournal();$('connection-form').reset();$('balance').textContent=$('equity').textContent=$('currency').textContent='—';$('account-meta').textContent='No verified broker account yet.';$('analyze-market').disabled=true;$('analyze-market').textContent='Analyse live candles';$('connect-exness').disabled=false;$('connect-exness').textContent='Verify Exness connection';$('connection').textContent='Enter your broker details.';$('analysis-status').textContent='Sign in and verify your Exness account before analysis.';$('bot-status').textContent='Automated order execution is not enabled.';clearAnalysis();}
+function clearSession(){stopMonitoring(true);$('bot-pair').value='';loadRisk();epoch++;setMarketBusy(false);$('scan-markets').disabled=true;$('market-results').replaceChildren();$('market-scan-status').textContent='Verify your account to scan all markets.';$('live-status').textContent='OFFLINE';$('open-trades').replaceChildren();$('trades-status').textContent='No open trades loaded.';brokerSession=null;verifiedAccountId=null;renderJournal();$('connection-form').reset();$('balance').textContent=$('equity').textContent=$('currency').textContent='—';$('account-meta').textContent='No verified broker account yet.';$('analyze-market').disabled=true;$('analyze-market').textContent='Analyse live candles';$('connect-exness').disabled=false;$('connect-exness').textContent='Verify Exness connection';$('connection').textContent='Enter your broker details.';$('analysis-status').textContent='Sign in and verify your Exness account before analysis.';$('bot-status').textContent='Automated order execution is not enabled.';clearAnalysis();}
 function displayAccount(data){const a=data.account||{};$('balance').textContent=a.balance??'Not supplied';$('equity').textContent=a.equity??'Not supplied';$('currency').textContent=a.currency??'Not supplied';$('account-meta').textContent='Exness account '+data.accountId+' · '+(a.account_status||a.trade_mode||'Verified')+'. Read-only connection successful.';verifiedAccountId=data.accountId;setMarketBusy(marketBusy);renderJournal();}
 async function post(path,payload){const token=await signedInUser.getIdToken();const response=await fetch(API_BASE+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(payload),cache:'no-store'});const result=await response.json();if(!response.ok){const rateLimited=response.status===429||/\bHTTP\s+429\b/i.test(result.error||'');const error=new Error(rateLimited?'Exness rate limit reached. Please retry shortly.':result.error||'Request failed.');error.status=rateLimited?429:response.status;throw error;}return result;}
 try{
@@ -59,6 +59,10 @@ $('analysis-form').onsubmit=async e=>{
  catch(e){if(run===epoch)$('analysis-status').textContent=e.message||'Market analysis failed.';}
  finally{if(run===epoch){setMarketBusy(false);button.textContent='Analyse live candles';}}
 };
+const riskIds=['risk-percent','risk-reward','risk-max','risk-daily'];
+function loadRisk(){try{const v=JSON.parse(localStorage.getItem('primebot-risk-'+(signedInUser?.uid||''))||'{}');for(const id of riskIds)if(v[id])$(id).value=v[id];}catch{}}
+$('risk-form').onsubmit=e=>{e.preventDefault();try{localStorage.setItem('primebot-risk-'+(signedInUser?.uid||''),JSON.stringify(Object.fromEntries(riskIds.map(id=>[id,$(id).value]))));$('risk-status').textContent='Settings saved.';}catch{$('risk-status').textContent='Could not save settings.';}};
+$('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();};
 let monitoring=false,monitorTimer=null,monitorGeneration=0;
 const previousSignals=new Map();
 function stopMonitoring(reset=false){
@@ -101,6 +105,7 @@ $('start-bot').onclick=()=>{
  if(monitoring){stopMonitoring();return;}
  if(!signedInUser||!verifiedAccountId||!brokerSession){$('bot-status').textContent='Verify your broker account first.';return;}
  if(marketBusy){$('bot-status').textContent='Wait for the current analysis to finish.';return;}
+ const pair=$('bot-pair').value;if(!monitoredMarkets.includes(pair)){$('bot-status').textContent='Select a trading pair first.';return;}
  monitoring=true;const generation=++monitorGeneration;
  $('start-bot').querySelector('strong').textContent='STOP';
  $('start-bot').querySelector('small').textContent='Market monitoring';
@@ -109,10 +114,11 @@ $('start-bot').onclick=()=>{
  const cycle=async()=>{
   if(!monitoring||generation!==monitorGeneration)return;
   if(document.hidden){$('bot-status').textContent='Monitoring paused while this page is hidden.';monitorTimer=setTimeout(cycle,10000);return;}
-  $('bot-status').textContent='Scanning nine markets. No orders will be placed.';
-  try{await $('scan-markets').onclick();}catch(e){$('bot-status').textContent=e.message||'Monitoring scan failed.';}
+  $('bot-status').textContent='Monitoring '+pair+'. No orders will be placed.';
+  const run=epoch,timeframe=$('timeframe').value;
+  try{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){recordAnalysis(pair,timeframe,result.analysis);signalAlert(pair,result.analysis.signal);$('bot-status').textContent=pair+' · '+result.analysis.signal+' · '+new Date().toLocaleTimeString()+' · No orders placed.';}}catch(e){$('bot-status').textContent=e.message||'Monitoring scan failed.';}
   if(!monitoring||generation!==monitorGeneration)return;
-  $('bot-status').textContent='Last scan finished '+new Date().toLocaleTimeString()+'. Next scan in 60 seconds. No orders placed.';
+  $('bot-status').textContent=pair+' · Next check in 60 seconds. No orders placed.';
   monitorTimer=setTimeout(cycle,60000);
  };
  cycle();
