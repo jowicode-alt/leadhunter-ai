@@ -79,7 +79,7 @@ async function scanMarket(instrument,timeframe,run,row){
 }
 $('scan-markets').onclick=async()=>{
  if(marketBusy||!signedInUser||!verifiedAccountId||!brokerSession)return;
- const run=epoch,button=$('scan-markets'),results=$('market-results'),timeframe=$('timeframe').value,total=monitoredMarkets.length;
+ const run=epoch,button=$('scan-markets'),results=$('market-results'),timeframe=$('timeframe').value,total=monitoredMarkets.length,limited=[];
  setMarketBusy(true);button.textContent='Scanning…';results.replaceChildren();let ok=0,failed=0;
  for(const instrument of monitoredMarkets){
   if(run!==epoch)break;
@@ -92,7 +92,21 @@ $('scan-markets').onclick=async()=>{
    if(run!==epoch)break;
    const a=result.analysis;ok++;
    row.textContent=instrument+' · '+a.signal+' · Entry '+a.entry+' · SL '+(a.stopLoss??'—')+' · TP '+(a.takeProfit??'—')+' · Checked '+(a.analyzedAt??'time unavailable');
-  }catch(e){if(run!==epoch)break;failed++;row.textContent=instrument+' · '+(e.status===429?'Rate limit persists after 3 retries':e.message||'Analysis unavailable');}
+  }catch(e){if(run!==epoch)break;failed++;row.textContent=instrument+' · '+(e.status===429?'Rate limited; queued for second round':e.message||'Analysis unavailable');if(e.status===429)limited.push({instrument,row});}
+ }
+ if(run===epoch&&limited.length){
+  $('market-scan-status').textContent='Cooling down before retrying '+limited.length+' rate-limited market(s)…';
+  await scanPause(15000);
+  for(const {instrument,row} of limited){
+   if(run!==epoch)break;
+   try{
+    const result=await scanMarket(instrument,timeframe,run,row);
+    if(run!==epoch)break;
+    const a=result.analysis;ok++;failed--;
+    row.textContent=instrument+' · '+a.signal+' · Entry '+a.entry+' · SL '+(a.stopLoss??'—')+' · TP '+(a.takeProfit??'—')+' · Checked '+(a.analyzedAt??'time unavailable');
+   }catch(e){if(run!==epoch)break;row.textContent=instrument+' · '+(e.status===429?'Exness rate limit persists; retry later':e.message||'Analysis unavailable');}
+   if(run===epoch)await scanPause(4000);
+  }
  }
  if(run===epoch){$('market-scan-status').textContent=ok+' of '+total+' markets analysed · '+failed+' unavailable · '+timeframe+'. No orders placed.';setMarketBusy(false);button.textContent='Analyse all 9 markets';}
 };
