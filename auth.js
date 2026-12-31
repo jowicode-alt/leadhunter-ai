@@ -149,7 +149,7 @@ $('quote-test').onclick=async()=>{
   const token=await signedInUser.getIdToken();
   while(!controller.signal.aborted){
    const response=await fetch(API_BASE+'/api/exness/ticks',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({...brokerSession,instrument:pair}),signal:controller.signal,cache:'no-store'});
-   if(!response.ok)throw new Error('Live-price backend unavailable (HTTP '+response.status+').');
+   if(!response.ok){const detail=await response.json().catch(()=>({}));throw new Error(detail.error||'Live-price backend unavailable (HTTP '+response.status+').');}
    if(!response.body)throw new Error('Streaming is unavailable in this browser.');
    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();let buffer='';
    try{while(true){const part=await reader.read();if(part.done)break;buffer+=part.value;if(buffer.length>65536)throw new Error('Invalid stream frame.');const frames=buffer.split(/\\r?\\n\\r?\\n/);buffer=frames.pop();for(const frame of frames){const lines=frame.split(/\\r?\\n/);const event=lines.find(l=>l.startsWith('event:'))?.slice(6).trim();const data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\\n');if(!data)continue;const m=JSON.parse(data);if(event==='stream-error')throw new Error(m.message||'Tick subscription failed.');if(event==='tick'){const bid=Number(m.bid),ask=Number(m.ask);if(Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid)$('quote-status').textContent=pair+' · BID '+bid+' · ASK '+ask+' · Received '+new Date().toLocaleTimeString()+' · Read-only';}}}}finally{reader.releaseLock();}
