@@ -1,1 +1,23 @@
-{"hosting":{"public":".","ignore":["firebase.json","README.md","*.mjs",".git/**",".github/**","package.json"]}}
+{
+  "hosting": {
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      "README.md",
+      "*.mjs",
+      ".git/**",
+      ".github/**",
+      "package.json",
+      "bridge/**"
+    ],
+    "rewrites": [
+      {
+        "source": "/api/**",
+        "run": {
+          "serviceId": "jowi-mt5-api",
+          "region": "us-central1"
+        }
+      }
+    ]
+  }
+}
