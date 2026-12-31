@@ -1,4 +1,4 @@
-"""Windows MT5 terminal bridge. Requires a logged-in demo terminal."""
+"""Windows MT5 terminal bridge. Requires a logged-in terminal."""
 import os, time, requests
 import MetaTrader5 as mt5
 
@@ -12,8 +12,8 @@ try:
     while True:
         try:
             account = mt5.account_info()
-            if account is None or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO:
-                raise RuntimeError("Only demo accounts supported")
+            if account is None or account.trade_mode not in (mt5.ACCOUNT_TRADE_MODE_DEMO, mt5.ACCOUNT_TRADE_MODE_REAL):
+                raise RuntimeError("Unsupported account mode")
             symbols = [s.name for s in mt5.symbols_get() if s.name.startswith("XAUUSD")]
             if len(symbols) != 1:
                 raise RuntimeError("Select exactly one XAUUSD symbol in Market Watch")
@@ -24,7 +24,7 @@ try:
                 raise RuntimeError("No fresh market data")
             with open(token_file) as f:
                 token = f.read().strip()
-            payload = dict(balance=account.balance,equity=account.equity,profit=account.profit,currency=account.currency,symbol=symbol,bid=tick.bid,ask=tick.ask,positions=len(positions),demo=True)
+            payload = dict(balance=account.balance,equity=account.equity,profit=account.profit,currency=account.currency,symbol=symbol,bid=tick.bid,ask=tick.ask,positions=len(positions),demo=account.trade_mode == mt5.ACCOUNT_TRADE_MODE_DEMO)
             r = requests.post(url,json=payload,headers={"Authorization":"Bearer "+token},timeout=10)
             r.raise_for_status()
         except Exception as e:
