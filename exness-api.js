@@ -1,8 +1,18 @@
 const encoder = new TextEncoder();
 
 export function b64url(bytes) {
+  // Web Crypto digest() returns an ArrayBuffer, which is not directly iterable.
+  // Normalize buffers and typed-array views before encoding.
+  const view = bytes instanceof ArrayBuffer
+    ? new Uint8Array(bytes)
+    : ArrayBuffer.isView(bytes)
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : bytes;
+  if (!view || typeof view[Symbol.iterator] !== "function") {
+    throw new TypeError("Expected binary data for Base64URL encoding.");
+  }
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  for (const byte of view) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
