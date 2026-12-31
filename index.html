@@ -41,6 +41,23 @@
     <p id="account-meta">No verified broker account yet.</p>
     <p>Automated trading is not enabled. This connection check only reads account information and cannot place orders.</p>
   </section>
+  <section>
+    <h2>4. Market analysis</h2>
+    <p>Fetches actual Exness candles and checks EMA 9/21, RSI 14 and ATR 14. Re-enter your private signing key for each analysis; it is cleared after the request.</p>
+    <form id="analysis-form">
+      <label>Instrument symbol<input id="instrument" value="EURUSD" maxlength="11" autocapitalize="characters" required></label>
+      <label>Timeframe<select id="timeframe"><option>M15</option><option>M5</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
+      <button id="analyze-market" type="submit" disabled>Analyse live Exness candles</button>
+    </form>
+    <p id="analysis-status" role="status">Sign in and verify your Exness account before analysis.</p>
+    <div class="metrics">
+      <article>Signal<strong id="signal">—</strong></article>
+      <article>Analysis entry<strong id="signal-entry">—</strong></article>
+      <article>RSI 14<strong id="signal-rsi">—</strong></article>
+    </div>
+    <p id="signal-levels">Stop-loss and take-profit levels will appear when a confirmed signal is detected.</p>
+    <p>Signals are analytical outputs only. PrimeBot does not place orders or guarantee results.</p>
+  </section>
   <section><h2>Trade activity</h2><p>No trading activity is connected.</p></section>
   <footer>No subscription or payment required. Broker credentials are not stored by this connection endpoint. Keep your private signing key confidential.</footer>
 </main>
