@@ -1,13 +1,1 @@
-{
-  "hosting": {
-    "public": ".",
-    "ignore": [
-      "firebase.json",
-      "README.md",
-      "*.mjs",
-      ".git/**",
-      ".github/**",
-      "package.json"
-    ]
-  }
-}
+{"hosting":{"public":".","ignore":["firebase.json","README.md","*.mjs",".git/**",".github/**","package.json"]}}
