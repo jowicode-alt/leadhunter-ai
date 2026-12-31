@@ -1,20 +1,98 @@
-const json = (data, status = 200) => new Response(JSON.stringify(data), {
+import { importExnessPrivateKey, signExnessGet, trustedExnessHost } from "./exness-api.js";
+
+const PROJECT_ID = "leadhunter-ai-8ac33";
+const APP_ORIGIN = "https://leadhunter-ai-8ac33.web.app";
+const json = (data, status = 200, origin = APP_ORIGIN) => new Response(JSON.stringify(data), {
   status,
-  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "Authorization, Content-Type",
+    "vary": "Origin"
+  }
 });
+
+function allowedOrigin(request) {
+  const origin = request.headers.get("Origin");
+  return origin === APP_ORIGIN ? origin : null;
+}
+
+async function requireFirebaseUser(request, env) {
+  const key = env.FIREBASE_WEB_API_KEY;
+  if (!key) throw Object.assign(new Error("Backend setup incomplete: Firebase verification key is not configured."), { status: 503 });
+  const auth = request.headers.get("Authorization") || "";
+  if (!auth.startsWith("Bearer ") || auth.length > 8192) throw Object.assign(new Error("Sign in to your PrimeBot account first."), { status: 401 });
+  const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(key), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ idToken: auth.slice(7) })
+  });
+  if (!response.ok) throw Object.assign(new Error("Your sign-in session could not be verified. Sign in again."), { status: 401 });
+  const result = await response.json();
+  const user = result.users?.[0];
+  if (!user?.localId) throw Object.assign(new Error("Your sign-in session is invalid. Sign in again."), { status: 401 });
+  return user.localId;
+}
+
+async function exnessRead(host, path, apiKey, privateKey) {
+  const headers = await signExnessGet(path, apiKey, privateKey);
+  const response = await fetch(host + path, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(12000) });
+  if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected the request. Check the API host shown in Key Management.");
+  if (!response.ok) throw new Error("Exness rejected the read-only request (HTTP " + response.status + "). Check the API key scope, account access and discovery host.");
+  return response.json();
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const origin = allowedOrigin(request);
+    if (request.method === "OPTIONS" && origin) {
+      return new Response(null, { status: 204, headers: {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "Authorization, Content-Type",
+        "access-control-max-age": "600",
+        "vary": "Origin"
+      }});
+    }
+    if (request.headers.has("Origin") && !origin) return json({ error: "Origin not allowed." }, 403, "null");
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ service: "Jowi PrimeBot API", status: "online", mode: "read-only scaffold", exness: "not configured" });
+      return json({ service: "Jowi PrimeBot API", status: "online", mode: "authenticated read-only Exness connection", exness: "connection endpoint ready" });
     }
     if (request.method === "GET" && url.pathname === "/api/status") {
-      return json({ backend: "online", firebaseAuth: "not integrated", exness: "not connected", trading: "disabled" });
+      return json({ backend: "online", firebaseAuth: "required for broker connection", exness: "ready for user-initiated read-only verification", credentialStorage: "none; credentials are used only for the connection request", trading: "disabled" });
     }
-    if (url.pathname.startsWith("/api/")) {
-      return json({ error: "This API endpoint is not implemented yet. No broker credentials or trading actions are enabled." }, 501);
+    if (request.method === "POST" && url.pathname === "/api/exness/connect") {
+      try {
+        await requireFirebaseUser(request, env);
+        if (!request.headers.get("content-type")?.includes("application/json")) throw Object.assign(new Error("Send connection details as JSON."), { status: 415 });
+        const length = Number(request.headers.get("content-length") || 0);
+        if (length > 12000) throw Object.assign(new Error("Connection request is too large."), { status: 413 });
+        const input = await request.json();
+        const apiKey = String(input.apiKey || "").trim();
+        const privateKeyText = String(input.privateKey || "").trim();
+        const accountId = String(input.accountId || "").trim();
+        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) throw Object.assign(new Error("Check the Exness API key identifier."), { status: 400 });
+        if (!/^\d{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
+        if (!privateKeyText || privateKeyText.length > 4096) throw Object.assign(new Error("Enter the Exness private signing key."), { status: 400 });
+        const discoveryHost = trustedExnessHost(String(input.discoveryHost || ""));
+        const privateKey = await importExnessPrivateKey(privateKeyText);
+        const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId);
+        const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
+        if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account. Check the account number and API permissions.");
+        const accessHost = trustedExnessHost(discovery.access_point);
+        const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
+        const account = await exnessRead(accessHost, accountPath, apiKey, privateKey);
+        const fields = ["balance", "equity", "currency", "leverage", "account_status", "trade_mode", "account_type", "stream_id"];
+        const safeAccount = Object.fromEntries(fields.filter(field => account[field] !== undefined).map(field => [field, account[field]]));
+        return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Read-only Exness account verification succeeded. No orders were placed." });
+      } catch (error) {
+        return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+    if (url.pathname.startsWith("/api/")) return json({ error: "API endpoint not found." }, 404);
     return new Response("Jowi PrimeBot API is online. See /health.", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
     });
