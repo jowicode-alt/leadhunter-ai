@@ -17,7 +17,7 @@ test("returns a valid non-executing analysis",()=>{
 
 import {readFileSync} from "node:fs";
 const source=readFileSync(new URL("./auth.js",import.meta.url),"utf8");
-const rulesSource=source.slice(source.indexOf("function paperRule"),source.indexOf("function signalAlert"));
+const rulesSource=source.slice(source.indexOf("function paperRule"),source.indexOf("async function signalAlert"));
 function engine(){let saved=null;const readJournal=()=>saved||{history:[],trades:[]};const writeJournal=j=>{saved=JSON.parse(JSON.stringify(j));};const fn=new Function("journalKey","readJournal","writeJournal",rulesSource+";return {paperRule,paperCycle};")(()=> "test",readJournal,writeJournal);return {...fn,get journal(){return saved;}};}
 test("paper rules use requested timeframes, counts and thresholds",()=>{const e=engine();assert.deepEqual([e.paperRule("EURUSD").count,e.paperRule("XAUUSD").count,e.paperRule("BTCUSD").count],[5,1,2]);assert.equal(e.paperRule("EURUSD").tf,"M5");assert.equal(e.paperRule("XAUUSD").tf,"M1");assert.equal(e.paperRule("BTCUSD").tf,"M1");assert.equal(e.paperRule("XAUUSD").sl,3);assert.equal(e.paperRule("BTCUSD").tp,.2);});
 test("paper cycle opens only configured positions and stops after three losses",()=>{const e=engine();const a=entry=>({entry,signal:"BUY"});assert.equal(e.paperCycle("EURUSD",a(1.1)).open,5);const result=e.paperCycle("EURUSD",a(1.099));assert.equal(result.stopped,true);assert.equal(result.losses,3);assert.equal(e.journal.trades.filter(t=>t.status==="SL").length,5);assert.equal(e.paperCycle("EURUSD",a(1.1)).open,0);});
