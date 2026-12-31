@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><title>Jowi PrimeBot</title><link rel="stylesheet" href="style.css"></head>
-<body><main class="shell">
-<section class="screen auth-screen" id="login-screen">
+<body><main class="shell"><div id="startup-screen" class="startup-screen" role="status"><div class="brand-mark">P</div><h1>PrimeBot</h1><p class="muted">Restoring your session…</p></div>
+<section class="screen auth-screen" id="login-screen" hidden>
   <div class="brand-mark">P</div><p class="eyebrow">JOWI TRADING</p><h1>PrimeBot</h1><p class="muted">Your trading dashboard, in one place.</p>
   <form id="auth-form"><label>Email<input id="email" type="email" autocomplete="email" required></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="8" required></label><button class="primary" type="submit">Log in</button><button class="secondary" id="signup" type="button">Create account</button></form><p id="auth-status" role="status">Checking authentication…</p>
 </section>
@@ -27,4 +27,4 @@
   <p id="analysis-status" role="status">Sign in and verify your Exness account before analysis.</p><div class="metrics"><article>Signal<strong id="signal">—</strong></article><article>Entry<strong id="signal-entry">—</strong></article><article>RSI 14<strong id="signal-rsi">—</strong></article></div><p id="signal-levels">Stop-loss and take-profit levels will appear when a confirmed signal is detected.</p><p class="fine">Signals are analytical outputs only. PrimeBot does not place orders or guarantee results.</p>
 </section>
 <section class="screen" id="activity-screen" hidden><button class="back" data-page="dashboard">‹ Overview</button><p class="eyebrow">ACCOUNT HISTORY</p><h1>Trade activity</h1><div class="empty-state"><span>↗</span><h2>No trading activity</h2><p>Trade history is not connected yet. No orders have been placed by PrimeBot.</p></div></section>
-</div><footer>No subscription or payment required. Keep your private signing key confidential.</footer></main><script type="module" src="auth.js?v=20261231-drawers1"></script></body></html>
+</div><footer>No subscription or payment required. Keep your private signing key confidential.</footer></main><script type="module" src="auth.js?v=20261231-session1"></script></body></html>
