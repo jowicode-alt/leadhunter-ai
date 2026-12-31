@@ -8,8 +8,10 @@ PrimeBot's current flow is account creation → connect your own Exness Trading 
 - Authenticated, user-initiated Exness read-only connection through the Cloudflare Worker.
 - Exness API requests are signed server-side with Ed25519.
 - The private signing key is sent only over HTTPS for the connection request, used in memory, and not persisted by this Worker.
-- The connection endpoint reads account configuration only. It does not place, change or cancel orders.
-- Automated trading remains disabled.
+- The connection endpoint reads account configuration and current account state.
+- User-triggered market analysis reads Exness candle history and calculates EMA 9/21, RSI 14 and ATR 14 levels.
+- Analysis uses the latest completed candle and returns BUY, SELL or WAIT signals; it does not place, change or cancel orders.
+- Automated order execution remains disabled.
 
 ## Required setup before connecting
 
@@ -34,5 +36,5 @@ Run `npm test`. Tests include the existing paper-engine checks plus an Ed25519 s
 
 - Standard MT4/MT5 accounts are not supported by the Exness Trading API; use an eligible Exness platform-based trading account. See the [Exness API eligibility guide](https://get.exness.help/hc/en-us/articles/27866287512476-Exness-API).
 - No 24/7 worker loop is running. This is a user-initiated connection request.
-- No trading endpoint, order execution, strategy automation, persistent credential vault or multi-account database has been implemented.
+- Signal analysis is implemented, but automated order execution, persistent credential vault and multi-account database have not been implemented.
 - Cloudflare Worker quotas and Firebase service limits still apply.
