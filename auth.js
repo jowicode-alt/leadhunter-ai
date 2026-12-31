@@ -19,10 +19,14 @@ function showPage(page,write=true){
   if(write&&location.hash!=='#'+page)history.pushState(null,'','#'+page);
   window.scrollTo(0,0);
 }
-function closeMenus(){for(const [b,m] of [['profile-toggle','profile-menu'],['menu-toggle','nav-menu']]){$(m).hidden=true;$(b).setAttribute('aria-expanded','false');}}
-for(const [b,m] of [['profile-toggle','profile-menu'],['menu-toggle','nav-menu']])$(b).onclick=()=>{const open=$(m).hidden;closeMenus();$(m).hidden=!open;$(b).setAttribute('aria-expanded',String(open));};
-document.addEventListener('click',e=>{if(!e.target.closest('.anchor'))closeMenus();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenus();});
+const drawerPairs=[['profile-toggle','profile-menu'],['menu-toggle','nav-menu']];
+let activeDrawer=null,drawerTrigger=null;
+function closeMenus(restoreFocus=true){if(!activeDrawer)return;activeDrawer.hidden=true;$('drawer-overlay').hidden=true;drawerTrigger.setAttribute('aria-expanded','false');document.body.classList.remove('drawer-open');const trigger=drawerTrigger;activeDrawer=null;drawerTrigger=null;if(restoreFocus)trigger.focus();}
+function openDrawer(button,drawer){if(activeDrawer===drawer){closeMenus();return;}closeMenus(false);drawerTrigger=button;activeDrawer=drawer;drawer.hidden=false;$('drawer-overlay').hidden=false;button.setAttribute('aria-expanded','true');document.body.classList.add('drawer-open');drawer.querySelector('[data-close-drawer]').focus();}
+for(const [b,m] of drawerPairs)$(b).onclick=()=>openDrawer($(b),$(m));
+$('drawer-overlay').onclick=()=>closeMenus();
+document.querySelectorAll('[data-close-drawer]').forEach(b=>b.onclick=()=>closeMenus());
+document.addEventListener('keydown',e=>{if(!activeDrawer)return;if(e.key==='Escape'){e.preventDefault();closeMenus();return;}if(e.key==='Tab'){const items=[...activeDrawer.querySelectorAll('button:not(:disabled),a[href]')];const first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
 window.addEventListener('hashchange',()=>showPage(location.hash.slice(1),false));
 function friendly(e){return ({'auth/email-already-in-use':'This email is already registered. Log in instead.','auth/invalid-credential':'Incorrect email or password.','auth/invalid-email':'Enter a valid email address.','auth/weak-password':'Choose a stronger password.','auth/operation-not-allowed':'Email/password sign-in is not enabled.','auth/network-request-failed':'Network error. Check your connection.'})[e.code]||e.message||'Authentication failed.';}
