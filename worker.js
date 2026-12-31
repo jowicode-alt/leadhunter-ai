@@ -127,7 +127,8 @@ export default {
         const headers = new Headers(await signExnessGet(path, apiKey, key));
         headers.set("Upgrade", "websocket");
         headers.set("User-Agent", "JowiPrimeBot/1.0");
-        const upstream = await fetch(host + path, {headers, redirect:"manual"});\n        if (!upstream.webSocket) throw Object.assign(new Error("Exness WebSocket handshake rejected (HTTP " + upstream.status + "). Verify Trading Read-only scope and account eligibility."), {status:upstream.status===429?429:502});
+        const upstream = await fetch(host + path, {headers, redirect:"manual"});
+        if (!upstream.webSocket) throw Object.assign(new Error("Exness WebSocket handshake rejected (HTTP " + upstream.status + "). Verify Trading Read-only scope and account eligibility."), {status:upstream.status===429?429:502});
         const socket = upstream.webSocket;
         if (!socket) throw Object.assign(new Error("Exness did not accept the tick connection (HTTP " + upstream.status + ")."), {status:502});
         socket.accept();
