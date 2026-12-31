@@ -107,7 +107,7 @@ function paperCycle(pair,a){
  if(!state.stopped&&['BUY','SELL'].includes(signal)){for(let n=remaining;n<rule.count;n++){j.trades.push({paperRule:true,instrument:pair,timeframe:rule.tf,side:signal,entry:price,lot:.01,status:'OPEN',openedAt:a.analyzedAt||new Date().toISOString()});}}
  const active=j.trades.filter(t=>t.status==='OPEN');const closed=j.trades.filter(t=>t.status!=='OPEN').slice(-200);j.trades=[...closed,...active];writeJournal(j);return {...state,open:j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length};
 }
-function signalAlert(instrument,signal){
+async function signalAlert(instrument,signal){
  const key=instrument+'-'+$('timeframe').value,old=previousSignals.get(key);previousSignals.set(key,signal);
  if(!old||old===signal||signal==='WAIT')return;
  const message=instrument+' changed to '+signal;
