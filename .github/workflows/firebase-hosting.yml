@@ -1,8 +1,9 @@
-name: Test and deploy Jowi PrimeBot
+name: Test Jowi PrimeBot
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,20 +13,3 @@ jobs:
         with:
           node-version: 22
       - run: npm test
-  deploy:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node build.mjs
-        env:
-          FIREBASE_WEB_API_KEY: ${{ secrets.FIREBASE_WEB_API_KEY }}
-      - uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LEADHUNTER_AI_8AC33 }}
-          projectId: leadhunter-ai-8ac33
-          channelId: live
