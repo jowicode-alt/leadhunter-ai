@@ -112,7 +112,7 @@ function signalAlert(instrument,signal){
  if(!old||old===signal||signal==='WAIT')return;
  const message=instrument+' changed to '+signal;
  $('signal-alert').textContent=message;
- if(typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification('PrimeBot signal',{body:message});
+ if(typeof Notification!=='undefined'&&Notification.permission==='granted'){try{const registration=await navigator.serviceWorker?.getRegistration();if(registration)await registration.showNotification('PrimeBot signal',{body:message});}catch(e){console.warn('Notification unavailable',e);}}
 }
 $('enable-alerts').onclick=async()=>{if(typeof Notification==='undefined'){$('signal-alert').textContent='Browser notifications are not supported on this device.';return;}try{const permission=await Notification.requestPermission();$('signal-alert').textContent=permission==='granted'?'Browser notifications enabled.': 'Browser notifications not enabled. In-app signal alerts remain available.';}catch{$('signal-alert').textContent='Browser notifications unavailable.';}};
 $('start-bot').onclick=()=>{
@@ -144,15 +144,15 @@ $('quote-test').onclick=async()=>{
  if(quoteController){stopQuotes();$('quote-status').textContent='Live-price test stopped.';return;}
  const pair=$('bot-pair').value;
  if(!brokerSession||!signedInUser||!verifiedAccountId||!monitoredMarkets.includes(pair)){$('quote-status').textContent='Verify your account and select a pair first.';return;}
- const controller=new AbortController();quoteController=controller;$('quote-test').textContent='Stop live-price test';
+ const controller=new AbortController();quoteController=controller;$('quote-test').textContent='Stop live-price test';$('quote-status').textContent='Connecting to live prices…';
  try{
   const token=await signedInUser.getIdToken();
   while(!controller.signal.aborted){
    const response=await fetch(API_BASE+'/api/exness/ticks',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({...brokerSession,instrument:pair}),signal:controller.signal,cache:'no-store'});
    if(!response.ok){const detail=await response.json().catch(()=>({}));throw new Error(detail.error||'Live-price backend unavailable (HTTP '+response.status+').');}
    if(!response.body)throw new Error('Streaming is unavailable in this browser.');
-   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();let buffer='';
-   try{while(true){const part=await reader.read();if(part.done)break;buffer+=part.value;if(buffer.length>65536)throw new Error('Invalid stream frame.');const frames=buffer.split(/\\r?\\n\\r?\\n/);buffer=frames.pop();for(const frame of frames){const lines=frame.split(/\\r?\\n/);const event=lines.find(l=>l.startsWith('event:'))?.slice(6).trim();const data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\\n');if(!data)continue;const m=JSON.parse(data);if(event==='stream-error')throw new Error(m.message||'Tick subscription failed.');if(event==='tick'){const bid=Number(m.bid),ask=Number(m.ask);if(Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid)$('quote-status').textContent=pair+' · BID '+bid+' · ASK '+ask+' · Received '+new Date().toLocaleTimeString()+' · Read-only';}}}}finally{reader.releaseLock();}
+   $('quote-status').textContent='Connected. Waiting for the first price tick…';const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();let buffer='';
+   try{while(true){const part=await reader.read();if(part.done)break;buffer+=part.value;if(buffer.length>65536)throw new Error('Invalid stream frame.');const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop();for(const frame of frames){const lines=frame.split(/\r?\n/);const event=lines.find(l=>l.startsWith('event:'))?.slice(6).trim();const data=lines.filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');if(!data){if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';continue;}const m=JSON.parse(data);if(event==='ready')$('quote-status').textContent='Live-price subscription ready. Waiting for the first tick…';if(event==='stream-error')throw new Error(m.message||'Tick subscription failed.');if(event==='heartbeat'&&$('quote-status').textContent.includes('Waiting'))$('quote-status').textContent='Connected. Waiting for the first price tick…';if(event==='tick'){const bid=Number(m.bid),ask=Number(m.ask);if(Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid)$('quote-status').textContent=pair+' · BID '+bid+' · ASK '+ask+' · Received '+new Date().toLocaleTimeString()+' · Read-only';}}}}finally{reader.releaseLock();}
   }
  }catch(e){if(!controller.signal.aborted)$('quote-status').textContent=e.message||'Live-price test failed.';}
  finally{if(quoteController===controller)stopQuotes();}
