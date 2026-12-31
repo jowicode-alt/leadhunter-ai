@@ -1,151 +1,52 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { firebaseConfig } from './config.js';
-
-const $ = id => document.getElementById(id);
-const API_BASE = 'https://leadhunter-ai.jowpanda30.workers.dev';
-let auth = null;
-let signedInUser = null;
-let verifiedAccountId = null;
-
-function setAuthMessage(message) { $('auth-status').textContent = message; }
-function friendly(error) {
-  const messages = {
-    'auth/email-already-in-use': 'This email is already registered. Log in instead.',
-    'auth/invalid-credential': 'Incorrect email or password.',
-    'auth/invalid-email': 'Enter a valid email address.',
-    'auth/weak-password': 'Choose a stronger password.',
-    'auth/operation-not-allowed': 'Email/password sign-in is not enabled in Firebase.',
-    'auth/network-request-failed': 'Network error. Check your connection and try again.'
-  };
-  return messages[error.code] || error.message || 'Authentication failed.';
+const $=id=>document.getElementById(id);
+const API_BASE='https://leadhunter-ai.jowpanda30.workers.dev';
+let auth=null,signedInUser=null,verifiedAccountId=null,brokerSession=null,currentPage='login',epoch=0;
+const pages=['login','connect','dashboard','market','activity'];
+function showPage(page,write=true){
+  if(!pages.includes(page))page='dashboard';
+  if(!signedInUser)page='login';
+  else if(!verifiedAccountId)page='connect';
+  else if(page==='login'||page==='connect')page='dashboard';
+  currentPage=page;
+  $('login-screen').hidden=page!=='login';
+  $('app-screen').hidden=page==='login';
+  for(const p of pages.filter(p=>p!=='login'))$(p+'-screen').hidden=p!==page;
+  closeMenus();
+  if(write&&location.hash!=='#'+page)history.pushState(null,'','#'+page);
+  window.scrollTo(0,0);
 }
-function credentials() {
-  const email = $('email').value.trim();
-  const password = $('password').value;
-  if (!$('auth-form').reportValidity()) throw new Error('Enter your email and password.');
-  return { email, password };
-}
-function clearAnalysis() { $('signal').textContent = $('signal-entry').textContent = $('signal-rsi').textContent = '—'; $('signal-levels').textContent = 'Stop-loss and take-profit levels will appear when a confirmed signal is detected.'; }
-function clearAccount() {
-  $('balance').textContent = $('equity').textContent = $('currency').textContent = '—';
-  $('account-meta').textContent = 'No verified broker account yet.';
-  verifiedAccountId = null;
-  $('analyze-market').disabled = true;
-  clearAnalysis();
-}
-function displayAccount(data) {
-  const account = data.account || {};
-  $('balance').textContent = account.balance ?? 'Not supplied';
-  $('equity').textContent = account.equity ?? 'Not supplied';
-  $('currency').textContent = account.currency ?? 'Not supplied';
-  $('account-meta').textContent = 'Exness account ' + data.accountId + ' · ' + (account.account_status || account.trade_mode || 'Verified') + '. Read-only connection successful.';
-  verifiedAccountId = data.accountId;
-  $('analyze-market').disabled = false;
-}
-try {
-  if (!firebaseConfig.apiKey) throw new Error('PrimeBot sign-in is not configured yet. The Firebase web API key must be added to config.js before users can sign in.');
-  auth = getAuth(initializeApp(firebaseConfig));
-  $('signup').onclick = async () => {
-    try { const {email,password}=credentials(); await createUserWithEmailAndPassword(auth,email,password); }
-    catch (error) { setAuthMessage(friendly(error)); }
-  };
-  $('auth-form').onsubmit = async event => {
-    event.preventDefault();
-    try { const {email,password}=credentials(); await signInWithEmailAndPassword(auth,email,password); }
-    catch (error) { setAuthMessage(friendly(error)); }
-  };
-  $('logout').onclick = async () => { try { await signOut(auth); } catch (error) { setAuthMessage(friendly(error)); } };
-  onAuthStateChanged(auth, user => {
-    signedInUser = user;
-    const signed = !!user;
-    $('email').disabled = $('password').disabled = signed;
-    $('signup').hidden = $('auth-form').querySelector('[type=submit]').hidden = signed;
-    $('logout').hidden = !signed;
-    $('connect-exness').disabled = !signed;
-    $('password').value = '';
-    setAuthMessage(signed ? 'Signed in as ' + user.email : 'Sign in or create your PrimeBot account.');
-    $('connection').textContent = signed ? 'Ready to verify your Exness account.' : 'Sign in before connecting a broker.';
-    if (!signed) clearAccount();
-  });
-} catch (error) {
-  setAuthMessage(error.message);
-}
-
-$('connection-form').onsubmit = async event => {
-  event.preventDefault();
-  if (!signedInUser) { $('connection').textContent = 'Sign in before connecting Exness.'; return; }
-  const button = $('connect-exness');
-  button.disabled = true;
-  button.textContent = 'Verifying securely…';
-  $('connection').textContent = 'Checking your API key and account with Exness. No orders will be placed.';
-  try {
-    const token = await signedInUser.getIdToken();
-    const payload = {
-      accountId: $('account-id').value.trim(),
-      apiKey: $('api-key').value.trim(),
-      privateKey: $('private-key').value,
-      discoveryHost: $('discovery-host').value.trim()
-    };
-    const response = await fetch(API_BASE + '/api/exness/connect', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + token },
-      body: JSON.stringify(payload),
-      cache: 'no-store'
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Exness connection failed.');
-    displayAccount(result);
-    $('connection').textContent = result.message;
-    $('analysis-status').textContent = 'Account verified. You can now request market analysis.';
-  } catch (error) {
-    clearAccount();
-    $('connection').textContent = error.message || 'Could not connect to Exness.';
-  } finally {
-    // Never retain the private signing key in the page after the request.
-    $('private-key').value = '';
-    button.disabled = !signedInUser;
-    button.textContent = 'Verify Exness connection (read-only)';
-  }
+function closeMenus(){for(const [b,m] of [['profile-toggle','profile-menu'],['menu-toggle','nav-menu']]){$(m).hidden=true;$(b).setAttribute('aria-expanded','false');}}
+for(const [b,m] of [['profile-toggle','profile-menu'],['menu-toggle','nav-menu']])$(b).onclick=()=>{const open=$(m).hidden;closeMenus();$(m).hidden=!open;$(b).setAttribute('aria-expanded',String(open));};
+document.addEventListener('click',e=>{if(!e.target.closest('.anchor'))closeMenus();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenus();});
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
+window.addEventListener('hashchange',()=>showPage(location.hash.slice(1),false));
+function friendly(e){return ({'auth/email-already-in-use':'This email is already registered. Log in instead.','auth/invalid-credential':'Incorrect email or password.','auth/invalid-email':'Enter a valid email address.','auth/weak-password':'Choose a stronger password.','auth/operation-not-allowed':'Email/password sign-in is not enabled.','auth/network-request-failed':'Network error. Check your connection.'})[e.code]||e.message||'Authentication failed.';}
+function clearAnalysis(){$('signal').textContent=$('signal-entry').textContent=$('signal-rsi').textContent='—';$('signal-levels').textContent='Stop-loss and take-profit levels will appear when a confirmed signal is detected.';}
+function clearSession(){epoch++;brokerSession=null;verifiedAccountId=null;$('connection-form').reset();$('balance').textContent=$('equity').textContent=$('currency').textContent='—';$('account-meta').textContent='No verified broker account yet.';$('analyze-market').disabled=true;clearAnalysis();}
+function displayAccount(data){const a=data.account||{};$('balance').textContent=a.balance??'Not supplied';$('equity').textContent=a.equity??'Not supplied';$('currency').textContent=a.currency??'Not supplied';$('account-meta').textContent='Exness account '+data.accountId+' · '+(a.account_status||a.trade_mode||'Verified')+'. Read-only connection successful.';verifiedAccountId=data.accountId;$('analyze-market').disabled=false;}
+async function post(path,payload){const token=await signedInUser.getIdToken();const response=await fetch(API_BASE+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(payload),cache:'no-store'});const result=await response.json();if(!response.ok)throw new Error(result.error||'Request failed.');return result;}
+try{
+ if(!firebaseConfig.apiKey)throw new Error('PrimeBot sign-in is not configured.');
+ auth=getAuth(initializeApp(firebaseConfig));
+ $('signup').onclick=async()=>{try{if(!$('auth-form').reportValidity())return;await createUserWithEmailAndPassword(auth,$('email').value.trim(),$('password').value);}catch(e){$('auth-status').textContent=friendly(e);}};
+ $('auth-form').onsubmit=async e=>{e.preventDefault();try{await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value);}catch(e){$('auth-status').textContent=friendly(e);}};
+ $('logout').onclick=async()=>{clearSession();try{await signOut(auth);}catch(e){$('profile-email').textContent=friendly(e);}};
+ onAuthStateChanged(auth,user=>{const changed=signedInUser?.uid!==user?.uid;signedInUser=user;if(changed)clearSession();$('password').value='';$('profile-email').textContent=user?.email||'';$('auth-status').textContent=user?'':'Sign in or create your PrimeBot account.';showPage(user?(verifiedAccountId?'dashboard':'connect'):'login',false);});
+}catch(e){$('auth-status').textContent=e.message;showPage('login',false);}
+$('connection-form').onsubmit=async e=>{
+ e.preventDefault();if(!signedInUser)return;const button=$('connect-exness'),run=epoch;button.disabled=true;button.textContent='Verifying securely…';$('connection').textContent='Checking your Exness account. No orders will be placed.';
+ try{const payload={accountId:$('account-id').value.trim(),apiKey:$('api-key').value.trim(),privateKey:$('private-key').value,discoveryHost:$('discovery-host').value.trim()};const result=await post('/api/exness/connect',payload);if(run!==epoch)return;brokerSession=payload;displayAccount(result);$('connection').textContent=result.message;$('analysis-status').textContent='Account verified. Ready for analysis.';$('connection-form').reset();showPage('dashboard');}
+ catch(e){if(run===epoch){brokerSession=null;verifiedAccountId=null;$('connection').textContent=e.message||'Could not connect to Exness.';}}
+ finally{if(run===epoch){button.disabled=false;button.textContent='Verify Exness connection';}}
 };
-
-$('analysis-form').onsubmit = async event => {
-  event.preventDefault();
-  if (!signedInUser || !verifiedAccountId) { $('analysis-status').textContent = 'Sign in and verify your Exness account first.'; return; }
-  const button=$('analyze-market');
-  button.disabled=true; button.textContent='Fetching candles and analysing…';
-  $('analysis-status').textContent='Requesting recent market candles from Exness. No orders will be placed.';
-  clearAnalysis();
-  try {
-    const privateKey=$('private-key').value;
-    if(!privateKey) throw new Error('Re-enter your Exness private signing key in the connection form above.');
-    const token=await signedInUser.getIdToken();
-    const response=await fetch(API_BASE+'/api/exness/analyze',{
-      method:'POST',
-      headers:{'content-type':'application/json','authorization':'Bearer '+token},
-      body:JSON.stringify({
-        accountId:$('account-id').value.trim(),
-        apiKey:$('api-key').value.trim(),
-        privateKey,
-        discoveryHost:$('discovery-host').value.trim(),
-        instrument:$('instrument').value.trim(),
-        timeframe:$('timeframe').value
-      }),
-      cache:'no-store'
-    });
-    const result=await response.json();
-    if(!response.ok) throw new Error(result.error||'Market analysis failed.');
-    const a=result.analysis;
-    $('signal').textContent=a.signal;
-    $('signal-entry').textContent=a.entry;
-    $('signal-rsi').textContent=a.rsi;
-    $('signal-levels').textContent='Stop-loss: '+(a.stopLoss??'—')+' · Take-profit: '+(a.takeProfit??'—')+' · EMA 9: '+a.ema9+' · EMA 21: '+a.ema21+' · ATR: '+a.atr;
-    $('analysis-status').textContent=a.reason+' Candle: '+a.candleTime+' · '+a.completedCandles+' completed candles. Execution is disabled.';
-  } catch(error) {
-    $('analysis-status').textContent=error.message||'Market analysis failed.';
-  } finally {
-    $('private-key').value='';
-    button.disabled=!verifiedAccountId;
-    button.textContent='Analyse live Exness candles';
-  }
+$('analysis-form').onsubmit=async e=>{
+ e.preventDefault();if(!signedInUser||!verifiedAccountId||!brokerSession){showPage('connect');return;}const button=$('analyze-market'),run=epoch;button.disabled=true;button.textContent='Analysing…';$('analysis-status').textContent='Requesting Exness candles. No orders will be placed.';clearAnalysis();
+ try{const result=await post('/api/exness/analyze',{...brokerSession,instrument:$('instrument').value.trim(),timeframe:$('timeframe').value});if(run!==epoch)return;const a=result.analysis;$('signal').textContent=a.signal;$('signal-entry').textContent=a.entry;$('signal-rsi').textContent=a.rsi;$('signal-levels').textContent='Stop-loss: '+(a.stopLoss??'—')+' · Take-profit: '+(a.takeProfit??'—')+' · EMA 9: '+a.ema9+' · EMA 21: '+a.ema21+' · ATR: '+a.atr;$('analysis-status').textContent=a.reason+' Candle: '+a.candleTime+' · '+a.completedCandles+' completed candles. Execution is disabled.';}
+ catch(e){if(run===epoch)$('analysis-status').textContent=e.message||'Market analysis failed.';}
+ finally{if(run===epoch){button.disabled=!verifiedAccountId;button.textContent='Analyse live candles';}}
 };
+$('start-bot').onclick=()=>{$('bot-status').textContent='Auto trading cannot start yet: order execution has not been implemented. No orders were placed.';};
