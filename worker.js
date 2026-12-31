@@ -109,6 +109,23 @@ export default {
         return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
       }
     }
+    if (request.method === "POST" && url.pathname === "/api/exness/positions") {
+      try {
+        await requireFirebaseUser(request, env);
+        const input = await request.json();
+        const accountId = String(input.accountId || "").trim();
+        const apiKey = String(input.apiKey || "").trim();
+        const keyText = String(input.privateKey || "").trim();
+        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid broker credentials."), {status:400});
+        const key = await importExnessPrivateKey(keyText);
+        const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
+        if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
+        const snapshot = await exnessRead(trustedExnessHost(discovery.access_point), "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
+        const positions = snapshot.positions ?? snapshot.payload?.positions ?? snapshot.open_positions ?? snapshot.payload?.open_positions;
+        if (!Array.isArray(positions)) throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
+        return json({positions:positions.map(p=>({symbol:p.symbol??p.instrument??'—',side:p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
+      } catch(error) { return json({error:error.message||"Could not read open positions."},error.status||502,origin||APP_ORIGIN); }
+    }
     if (request.method === "POST" && url.pathname === "/api/exness/analyze") {
       try {
         await requireFirebaseUser(request, env);
