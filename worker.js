@@ -85,8 +85,24 @@ export default {
         const accessHost = trustedExnessHost(discovery.access_point);
         const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
         const account = await exnessRead(accessHost, accountPath, apiKey, privateKey);
-        const fields = ["balance", "equity", "currency", "leverage", "account_status", "trade_mode", "account_type", "stream_id"];
-        const safeAccount = Object.fromEntries(fields.filter(field => account[field] !== undefined).map(field => [field, account[field]]));
+
+        // Account configuration contains settings (including currency), while
+        // the trading snapshot contains the current monetary account_state.
+        const snapshotPath = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot";
+        const snapshot = await exnessRead(accessHost, snapshotPath, apiKey, privateKey);
+        const state = snapshot.account_state || snapshot.payload?.account_state || {};
+        const settings = account.settings || {};
+
+        const safeAccount = {
+          ...(state.balance !== undefined ? { balance: state.balance } : {}),
+          ...(state.equity !== undefined ? { equity: state.equity } : {}),
+          ...((settings.currency ?? account.currency) !== undefined ? { currency: settings.currency ?? account.currency } : {}),
+          ...((settings.leverage ?? account.leverage) !== undefined ? { leverage: settings.leverage ?? account.leverage } : {}),
+          ...(account.account_status !== undefined ? { account_status: account.account_status } : {}),
+          ...(account.trade_mode !== undefined ? { trade_mode: account.trade_mode } : {}),
+          ...(account.account_type !== undefined ? { account_type: account.account_type } : {}),
+          ...(account.stream_id !== undefined ? { stream_id: account.stream_id } : {})
+        };
         return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Read-only Exness account verification succeeded. No orders were placed." });
       } catch (error) {
         return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
