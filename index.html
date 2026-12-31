@@ -21,11 +21,11 @@
   </section>
   <section>
     <h2>2. Connect your Exness account</h2>
-    <p>Use your own Exness Trading API credentials. They are sent over HTTPS for this connection check only and are not saved by PrimeBot.</p>
+    <p>Use your own Exness Trading API credentials. They are sent over HTTPS only when you request a connection check or market analysis; PrimeBot does not save them.</p>
     <form id="connection-form">
       <label>Exness account number<input id="account-id" inputmode="numeric" autocomplete="off" required></label>
       <label>API key identifier<input id="api-key" autocomplete="off" autocapitalize="off" required></label>
-      <label>Private signing key<input id="private-key" type="password" autocomplete="off" autocapitalize="off" required></label>
+      <label>Private signing key (re-enter for each analysis)<input id="private-key" type="password" autocomplete="off" autocapitalize="off" required></label>
       <label>Discovery HTTPS host<input id="discovery-host" type="url" placeholder="https://[host-from-Exness-Key-Management]" autocomplete="url" required></label>
       <button id="connect-exness" type="submit" disabled>Verify Exness connection (read-only)</button>
     </form>
@@ -39,7 +39,7 @@
       <article>Currency<strong id="currency">—</strong></article>
     </div>
     <p id="account-meta">No verified broker account yet.</p>
-    <p>Automated trading is not enabled. This connection check only reads account information and cannot place orders.</p>
+    <p>Automated trading is not enabled. PrimeBot can read account information and market candles, but cannot place orders.</p>
   </section>
   <section>
     <h2>4. Market analysis</h2>
@@ -59,7 +59,7 @@
     <p>Signals are analytical outputs only. PrimeBot does not place orders or guarantee results.</p>
   </section>
   <section><h2>Trade activity</h2><p>No trading activity is connected.</p></section>
-  <footer>No subscription or payment required. Broker credentials are not stored by this connection endpoint. Keep your private signing key confidential.</footer>
+  <footer>No subscription or payment required. Broker credentials are not stored by the connection or analysis endpoints. Keep your private signing key confidential.</footer>
 </main>
 <script type="module" src="auth.js"></script>
 </body>
