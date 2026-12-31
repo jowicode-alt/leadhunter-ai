@@ -123,7 +123,7 @@ export default {
         const snapshot = await exnessRead(trustedExnessHost(discovery.access_point), "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
         const positions = snapshot.positions ?? snapshot.payload?.positions ?? snapshot.open_positions ?? snapshot.payload?.open_positions;
         if (!Array.isArray(positions)) throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
-        return json({positions:positions.map(p=>({symbol:p.symbol??p.instrument??'—',side:p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
+        return json({positions:positions.map(p=>({symbol:p.symbol??p.instrument??'—',volume:p.volume??'—',side:p.direction??p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
       } catch(error) { return json({error:error.message||"Could not read open positions."},error.status||502,origin||APP_ORIGIN); }
     }
     if (request.method === "POST" && url.pathname === "/api/exness/analyze") {
@@ -150,13 +150,14 @@ export default {
         const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
         if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account.");
         const accessHost = trustedExnessHost(discovery.access_point);
-        const from = new Date(Date.now() - durations[timeframe] * 50 * 1000).toISOString();
+        const from = new Date().toISOString();
         const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles"
           + "?instrument=" + encodeURIComponent(instrument)
           + "&timeframe=" + encodeURIComponent(timeframe)
-          + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=50";
+          + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=-100";
         const data = await exnessRead(accessHost, candlesPath, apiKey, privateKey);
-        const analysis = analyzeCandles(data.candles, timeframe);
+        const analysis = analyzeCandles(data.candles ?? data.payload?.candles, timeframe);
+        analysis.analyzedAt = new Date().toISOString();
         analysis.instrument = instrument;
         return json({ success: true, broker: "Exness", accountId, analysis, message: "Market analysis completed. No orders were placed." });
       } catch (error) {
