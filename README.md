@@ -7,7 +7,7 @@ PrimeBot's current flow is account creation → connect your own Exness Trading 
 - Firebase email/password sign-in.
 - Authenticated, user-initiated Exness read-only connection through the Cloudflare Worker.
 - Exness API requests are signed server-side with Ed25519.
-- The private signing key is sent only over HTTPS for the connection request, used in memory, and not persisted by this Worker.
+- The private signing key is sent only over HTTPS for user-requested connection or analysis requests, used in memory, and not persisted by this Worker.
 - The connection endpoint reads account configuration and current account state.
 - User-triggered market analysis reads Exness candle history and calculates EMA 9/21, RSI 14 and ATR 14 levels.
 - Analysis uses the latest completed candle and returns BUY, SELL or WAIT signals; it does not place, change or cancel orders.
