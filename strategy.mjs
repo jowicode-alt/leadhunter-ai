@@ -48,7 +48,7 @@ export function analyzeCandles(rawCandles, timeframe) {
   if(!Array.isArray(rawCandles)) throw new Error("Exness returned an invalid candle list.");
   // Ignore the newest candle because it may still be forming.
   const candles=rawCandles.slice(0,-1).map(c=>({
-    time:c.time,
+    time:c.time ?? c.open_time ?? c.timestamp ?? null,
     open:Number(c.bid?.open ?? c.open),
     high:Number(c.bid?.high ?? c.high),
     low:Number(c.bid?.low ?? c.low),
