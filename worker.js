@@ -41,7 +41,7 @@ async function exnessRead(host, path, apiKey, privateKey) {
   const headers = await signExnessGet(path, apiKey, privateKey);
   const response = await fetch(host + path, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(12000) });
   if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected the request. Check the API host shown in Key Management.");
-  if (!response.ok) throw new Error("Exness rejected the read-only request (HTTP " + response.status + "). Check the API key scope, account access and discovery host.");
+  if (!response.ok) throw Object.assign(new Error("Exness request failed (HTTP " + response.status + "). Check API permissions, account access or rate limits."), {status:response.status===429?429:502});
   return response.json();
 }
 
@@ -126,7 +126,7 @@ export default {
         const path = "/v1/server-events/accounts/" + encodeURIComponent(accountId) + "/ws/ticks";
         const headers = new Headers(await signExnessGet(path, apiKey, key));
         headers.set("Upgrade", "websocket");
-        const upstream = await fetch(host + path, {headers, redirect:"manual"});
+        headers.set("User-Agent", "JowiPrimeBot/1.0");\n        const upstream = await fetch(host + path, {headers, redirect:"manual"});\n        if (!upstream.webSocket) throw Object.assign(new Error("Exness WebSocket handshake rejected (HTTP " + upstream.status + "). Verify Trading Read-only scope and account eligibility."), {status:upstream.status===429?429:502});
         const socket = upstream.webSocket;
         if (!socket) throw Object.assign(new Error("Exness did not accept the tick connection (HTTP " + upstream.status + ")."), {status:502});
         socket.accept();
