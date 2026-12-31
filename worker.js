@@ -124,7 +124,7 @@ export default {
         if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
         const host = trustedExnessHost(discovery.access_point);
         const path = "/v1/server-events/accounts/" + encodeURIComponent(accountId) + "/ws/ticks";
-        const headers = await signExnessGet(path, apiKey, key);
+        const headers = new Headers(await signExnessGet(path, apiKey, key));
         headers.set("Upgrade", "websocket");
         const upstream = await fetch(host + path, {headers, redirect:"manual"});
         const socket = upstream.webSocket;
