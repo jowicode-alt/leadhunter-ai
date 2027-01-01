@@ -90,10 +90,8 @@ export function reconcileClosedPositions(items, { accountCurrency = "USD", histo
       unresolved.push({ positionId, reason: "invalid-open-volume" });
       continue;
     }
-    if (!closes.length) {
-      unresolved.push({ positionId, reason: "position-not-fully-closed" });
-      continue;
-    }
+    // Still-open positions are not completed trades and do not enter the streak.
+    if (!closes.length) continue;
 
     let closedVolume = 0n;
     let net = 0n;
@@ -156,7 +154,6 @@ export function reconcileClosedPositions(items, { accountCurrency = "USD", histo
   }
 
   positions.sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt));
-  const newestUnresolvedTime = unresolved.length ? Infinity : -Infinity;
   const complete = unresolved.length === 0;
   let consecutiveLosses = 0;
   for (const position of positions) {
