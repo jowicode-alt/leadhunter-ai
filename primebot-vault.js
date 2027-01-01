@@ -134,7 +134,7 @@ export class PrimeBotVault {
   async readDealsHistory(credentials, options) {
     const { from, to, cursor, limit = 100 } = options;
     const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
-      /^\\d{4}-\\d{2}-\\d{2}T/.test(value);
+      /^\d{4}-\d{2}-\d{2}T/.test(value);
     if ((!cursor && !validDate(from)) || (to && !validDate(to)) ||
         (from && to && Date.parse(to) <= Date.parse(from)) ||
         !Number.isInteger(limit) || limit < 1 || limit > 200 ||
