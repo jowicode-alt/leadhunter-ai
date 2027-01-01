@@ -61,10 +61,11 @@ async function readExness(host, path, apiKey, privateKey) {
   return data;
 }
 
-function safeSnapshot(snapshot) {
+export function normalizeBrokerSnapshot(snapshot) {
   const source = snapshot?.snapshot || snapshot?.payload || snapshot || {};
-  const state = source.account_state || {};
-  const positions = Array.isArray(source.positions) ? source.positions : [];
+  const state = source.account_state || source.accountState || {};
+  const positions = Array.isArray(source.positions) ? source.positions :
+    Array.isArray(source.open_positions) ? source.open_positions : [];
   return {
     accountState: {
       ...(state.balance !== undefined ? { balance: state.balance } : {}),
@@ -72,14 +73,26 @@ function safeSnapshot(snapshot) {
       ...(state.used_margin !== undefined ? { usedMargin: state.used_margin } : {})
     },
     openPositions: positions.map(position => ({
-      ...(position.position_id !== undefined ? { positionId: String(position.position_id) } : {}),
-      ...(position.instrument !== undefined ? { instrument: position.instrument } : {}),
-      ...(position.direction !== undefined ? { direction: position.direction } : {}),
+      ...(position.position_id !== undefined || position.positionId !== undefined || position.id !== undefined
+        ? { positionId: String(position.position_id ?? position.positionId ?? position.id) } : {}),
+      ...(position.instrument !== undefined || position.symbol !== undefined
+        ? { instrument: position.instrument ?? position.symbol } : {}),
+      ...(position.direction !== undefined || position.side !== undefined
+        ? { direction: position.direction ?? position.side } : {}),
       ...(position.volume !== undefined ? { volume: position.volume } : {}),
-      ...(position.open_price !== undefined ? { openPrice: position.open_price } : {}),
+      ...(position.open_price !== undefined || position.openPrice !== undefined
+        ? { openPrice: position.open_price ?? position.openPrice } : {}),
+      ...(position.current_price !== undefined || position.currentPrice !== undefined
+        ? { currentPrice: position.current_price ?? position.currentPrice } : {}),
+      ...(position.profit !== undefined || position.floating_profit !== undefined || position.unrealized_pnl !== undefined
+        ? { profit: position.profit ?? position.floating_profit ?? position.unrealized_pnl } : {}),
+      ...(position.commission !== undefined ? { commission: position.commission } : {}),
+      ...(position.swap !== undefined ? { swap: position.swap } : {}),
       ...(position.state !== undefined ? { state: position.state } : {}),
-      ...(position.stop_loss_price !== undefined ? { stopLossPrice: position.stop_loss_price } : {}),
-      ...(position.take_profit_price !== undefined ? { takeProfitPrice: position.take_profit_price } : {})
+      ...(position.stop_loss_price !== undefined || position.stopLossPrice !== undefined
+        ? { stopLossPrice: position.stop_loss_price ?? position.stopLossPrice } : {}),
+      ...(position.take_profit_price !== undefined || position.takeProfitPrice !== undefined
+        ? { takeProfitPrice: position.take_profit_price ?? position.takeProfitPrice } : {})
     }))
   };
 }
