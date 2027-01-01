@@ -41,22 +41,25 @@ function displayAccount(data){const a=data.account||{};$('balance').textContent=
 async function post(path,payload){const token=await signedInUser.getIdToken();const response=await fetch(API_BASE+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(payload),cache:'no-store'});const result=await response.json();if(!response.ok){const rateLimited=response.status===429||/\bHTTP\s+429\b/i.test(result.error||'');const error=new Error(rateLimited?'Exness rate limit reached. Please retry shortly.':result.error||'Request failed.');error.status=rateLimited?429:response.status;throw error;}return result;}
 async function backgroundRequest(method,path,payload){const token=await signedInUser.getIdToken();const response=await fetch(API_BASE+path,{method,headers:{authorization:'Bearer '+token,...(payload!==undefined?{'content-type':'application/json'}:{})},...(payload!==undefined?{body:JSON.stringify(payload)}:{}),cache:'no-store'});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Background monitor request failed.');return result;}
 async function saveBackgroundCredentials(payload,replace=false){if(!replace){const current=await backgroundRequest('GET','/api/background/status');if(current.credentialsStored&&current.accountId===payload.accountId){renderBackgroundStatus(current);return {stored:true,reused:true};}}const result=await backgroundRequest('PUT','/api/background/credentials',payload);$('background-monitor-status').textContent=result.stored?'Exness connection saved.':'Background credential storage was not confirmed.';return result;}
+let liveTradingActive=false;
 function renderBackgroundStatus(data){
- const running=data.backgroundState==='monitoring',trading=data.backgroundState==='trading';
- $('background-monitor-status').textContent=running?'RUNNING · Account monitoring active.':trading?'Paused during auto trading.':'STOPPED';
- $('background-monitor-start').disabled=running||trading||!data.credentialsStored;$('background-monitor-stop').disabled=!running;
+ const trading=data.backgroundState==='trading';liveTradingActive=trading;
  $('live-engine-start').disabled=trading||!data.credentialsStored;$('live-engine-stop').disabled=!trading;
+ $('start-bot').disabled=!data.credentialsStored&&!brokerSession;
+ $('start-bot').querySelector('strong').textContent=trading?'STOP':'START';
+ $('start-bot').querySelector('small').textContent=trading?'AUTO TRADING ACTIVE':'AUTO TRADING';
+ $('start-bot').setAttribute('aria-label',trading?'Stop auto trading':'Start auto trading');
+ $('live-status').textContent=trading?'LIVE':'STOPPED';
  $('live-engine-status').textContent=trading?'LIVE EXECUTION RUNNING · '+(data.selectedInstrument||'Selected instrument')+'. Real Exness orders may be submitted when the trend and risk checks pass.':'STOPPED · No automated orders are being placed.';
- $('bot-status').textContent=trading?'LIVE AUTO TRADING RUNNING · '+(data.selectedInstrument||'Selected instrument'):data.credentialsStored?'Auto trading is ready to start after you select a pair.':'Live trading is not armed · Save and verify Exness credentials first.';
+ $('bot-status').textContent=trading?'Running · '+(data.selectedInstrument||'Selected instrument'):data.credentialsStored?'Select an instrument and press START.':'Connect Exness to enable trading.';
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.instrument||'')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
  (data.entryRetryAt?'New entries paused until '+new Date(data.entryRetryAt).toLocaleTimeString()+'. ':'')+
  (data.lastExecutionError?'Execution warning: '+data.lastExecutionError:'');
- const snap=data.lastSnapshot;if(snap){const when=new Date(snap.monitoredAt).toLocaleString();$('background-monitor-details').textContent='Last account snapshot: '+when+' · '+(snap.openPositions?.length??0)+' open Exness position(s).'+(data.lastMonitorError?' Latest monitor warning: '+data.lastMonitorError:'');}else{$('background-monitor-details').textContent=data.lastMonitorError?'Monitor warning: '+data.lastMonitorError:'No background account snapshot yet.';}
  const streak=Number(data.lossStreak||0);$('loss-lockout-status').textContent=(data.entryLocked?'ENTRY LOCKED · ':'Entries allowed · ')+streak+' consecutive confirmed losing close(s).'+(data.entryLockReason?' '+data.entryLockReason:'');$('reset-loss-lockout').disabled=!data.entryLocked;
 }
-async function refreshBackgroundStatus(){if(!signedInUser)return;try{const data=await backgroundRequest('GET','/api/background/status');renderBackgroundStatus(data);}catch(error){$('background-monitor-status').textContent='Background service unavailable: '+error.message;$('bot-status').textContent='Execution status unavailable · '+error.message;$('background-monitor-start').disabled=true;$('background-monitor-stop').disabled=true;$('live-engine-start').disabled=true;$('live-engine-stop').disabled=true;}}
+async function refreshBackgroundStatus(){if(!signedInUser)return;try{const data=await backgroundRequest('GET','/api/background/status');renderBackgroundStatus(data);}catch(error){$('bot-status').textContent='Execution status unavailable: '+error.message;$('start-bot').disabled=true;$('live-engine-start').disabled=true;$('live-engine-stop').disabled=true;}}
 
 try{
  if(!firebaseConfig.apiKey)throw new Error('PrimeBot sign-in is not configured.');
@@ -64,11 +67,11 @@ try{
  $('signup').onclick=async()=>{try{if(!$('auth-form').reportValidity())return;const result=await createUserWithEmailAndPassword(auth,$('email').value.trim(),$('password').value);signedInUser=result.user;if(!booting)showPage('connect');}catch(e){$('auth-status').textContent=friendly(e);}};
  $('auth-form').onsubmit=async e=>{e.preventDefault();try{const result=await signInWithEmailAndPassword(auth,$('email').value.trim(),$('password').value);signedInUser=result.user;if(!booting)showPage(verifiedAccountId?'dashboard':'connect');}catch(e){$('auth-status').textContent=friendly(e);}};
  $('logout').onclick=async()=>{const uid=signedInUser?.uid,button=$('logout');if(button.disabled)return;button.disabled=true;try{try{await backgroundRequest('POST','/api/background/stop',{});}catch(stopError){console.warn('Live stop request did not confirm; credential deletion will still be attempted.',stopError);}await backgroundRequest('DELETE','/api/background/credentials/delete');await signOut(auth);signedInUser=null;epoch++;finishBoot();showPage('login');try{vault.clear(uid);clearSession();}catch(e){console.warn('Session cleanup failed',e);brokerSession=null;verifiedAccountId=null;} }catch(e){$('profile-email').textContent='Logout paused because the cloud trading credentials could not be cleared: '+friendly(e);}finally{button.disabled=false;}};
- onAuthStateChanged(auth,user=>{const changed=signedInUser?.uid!==user?.uid;signedInUser=user;finishBoot();if(changed){try{clearSession();}catch(e){console.warn('Session reset failed',e);brokerSession=null;verifiedAccountId=null;}}$('password').value='';$('profile-email').textContent=user?.email||'';$('auth-status').textContent=user?'':'Sign in or create your PrimeBot account.';if(!user){finishBoot();showPage('login',false);return;}if(verifiedAccountId){finishBoot();showPage(location.hash.slice(1)||'dashboard',false);return;}if(!changed&&!booting){showPage('connect',false);return;}if(user){const uid=user.uid,run=epoch;restorePending=true;Promise.race([vault.load(uid),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Session restoration timed out. Please verify your Exness account again.')),12000))]).then(async payload=>{if(run!==epoch)return;if(!payload){finishBoot();showPage('connect',false);return;}finishBoot();showPage('connect',false);const result=await post('/api/exness/connect',payload);if(run!==epoch)return;brokerSession=payload;displayAccount(result);try{await saveBackgroundCredentials(payload);await refreshBackgroundStatus();}catch(bgError){$('background-monitor-status').textContent='Background monitor credential setup failed: '+bgError.message;}$('background-monitor-start').disabled=false;refreshTrades();$('analysis-status').textContent='Account restored. Ready for analysis.';finishBoot();showPage(location.hash.slice(1)||'dashboard',false);}).catch(e=>{if(run===epoch){finishBoot();showPage('connect',false);$('connection').textContent='Saved connection could not be restored: '+e.message;}}).finally(()=>{restorePending=false;});}});
+ onAuthStateChanged(auth,user=>{const changed=signedInUser?.uid!==user?.uid;signedInUser=user;finishBoot();if(changed){try{clearSession();}catch(e){console.warn('Session reset failed',e);brokerSession=null;verifiedAccountId=null;}}$('password').value='';$('profile-email').textContent=user?.email||'';$('auth-status').textContent=user?'':'Sign in or create your PrimeBot account.';if(!user){finishBoot();showPage('login',false);return;}if(verifiedAccountId){finishBoot();showPage(location.hash.slice(1)||'dashboard',false);return;}if(!changed&&!booting){showPage('connect',false);return;}if(user){const uid=user.uid,run=epoch;restorePending=true;Promise.race([vault.load(uid),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Session restoration timed out. Please verify your Exness account again.')),12000))]).then(async payload=>{if(run!==epoch)return;if(!payload){finishBoot();showPage('connect',false);return;}finishBoot();showPage('connect',false);const result=await post('/api/exness/connect',payload);if(run!==epoch)return;brokerSession=payload;displayAccount(result);try{await saveBackgroundCredentials(payload);await refreshBackgroundStatus();}catch(bgError){$('bot-status').textContent='Cloud trading setup failed: '+bgError.message;}refreshTrades();$('analysis-status').textContent='Account restored. Ready for analysis.';finishBoot();showPage(location.hash.slice(1)||'dashboard',false);}).catch(e=>{if(run===epoch){finishBoot();showPage('connect',false);$('connection').textContent='Saved connection could not be restored: '+e.message;}}).finally(()=>{restorePending=false;});}});
 }catch(e){finishBoot();$('auth-status').textContent=e.message;showPage('login',false);}
 $('connection-form').onsubmit=async e=>{
  e.preventDefault();if(!signedInUser)return;const uid=signedInUser.uid,button=$('connect-exness'),run=epoch;button.disabled=true;button.textContent='Verifying securely…';$('connection').textContent='Checking your Exness account. No orders will be placed.';
- try{const payload={accountId:$('account-id').value.trim(),apiKey:$('api-key').value.trim(),privateKey:$('private-key').value,discoveryHost:$('discovery-host').value.trim()};const result=await post('/api/exness/connect',payload);if(run!==epoch)return;await vault.save(uid,payload);if(run!==epoch){vault.clear(uid);return;}brokerSession=payload;displayAccount(result);$('connection').textContent=result.message;try{await saveBackgroundCredentials(payload,true);await refreshBackgroundStatus();}catch(bgError){$('background-monitor-status').textContent='Background monitor credential setup failed: '+bgError.message;}$('background-monitor-start').disabled=false;refreshTrades();$('analysis-status').textContent='Account verified. Ready for analysis.';$('connection-form').reset();showPage('dashboard');}
+ try{const payload={accountId:$('account-id').value.trim(),apiKey:$('api-key').value.trim(),privateKey:$('private-key').value,discoveryHost:$('discovery-host').value.trim()};const result=await post('/api/exness/connect',payload);if(run!==epoch)return;await vault.save(uid,payload);if(run!==epoch){vault.clear(uid);return;}brokerSession=payload;displayAccount(result);$('connection').textContent=result.message;try{await saveBackgroundCredentials(payload,true);await refreshBackgroundStatus();}catch(bgError){$('bot-status').textContent='Cloud trading setup failed: '+bgError.message;}refreshTrades();$('analysis-status').textContent='Account verified. Ready for analysis.';$('connection-form').reset();showPage('dashboard');}
  catch(e){if(run===epoch){brokerSession=null;verifiedAccountId=null;$('connection').textContent=e.message||'Could not connect to Exness.';}}
  finally{if(run===epoch){button.disabled=false;button.textContent='Verify Exness connection';}}
 };
@@ -85,7 +88,7 @@ $('live-engine-start').onclick=async()=>{
 };
 $('live-engine-stop').onclick=async()=>{
  const button=$('live-engine-stop');button.disabled=true;$('live-engine-status').textContent='Stopping new automated entries…';
- try{await backgroundRequest('POST','/api/background/stop',{});await refreshBackgroundStatus();}
+ try{await backgroundRequest('POST','/api/background/stop',{});await refreshBackgroundStatus();await refreshTrades();}
  catch(error){$('live-engine-status').textContent='Could not stop auto trading: '+error.message;button.disabled=false;}
 };
 $('background-monitor-start').onclick=async()=>{const button=$('background-monitor-start');if(!brokerSession||!signedInUser){$('background-monitor-status').textContent='Verify your Exness account first.';return;}button.disabled=true;$('background-monitor-status').textContent='Connecting to Exness…';try{const result=await backgroundRequest('POST','/api/background/monitor/start',{});renderBackgroundStatus({backgroundState:result.backgroundState,credentialsStored:true,lastSnapshot:result.snapshot,lastMonitorError:null});$('background-monitor-status').textContent='RUNNING · Account monitoring active.';}catch(error){$('background-monitor-status').textContent='Could not start background monitoring: '+error.message;button.disabled=false;}};
@@ -177,27 +180,11 @@ async function signalAlert(instrument,signal){
 }
 $('enable-alerts').onclick=async()=>{if(typeof Notification==='undefined'){$('signal-alert').textContent='Browser notifications are not supported on this device.';return;}try{const permission=await Notification.requestPermission();$('signal-alert').textContent=permission==='granted'?'Browser notifications enabled.': 'Browser notifications not enabled. In-app signal alerts remain available.';}catch{$('signal-alert').textContent='Browser notifications unavailable.';}};
 $('start-bot').onclick=()=>{
- if(monitoring){stopMonitoring();return;}
- if(!signedInUser||!verifiedAccountId||!brokerSession){$('bot-status').textContent='Verify your broker account first.';return;}
- if(marketBusy){$('bot-status').textContent='Wait for the current analysis to finish.';return;}
- const pair=$('bot-pair').value;if(!monitoredMarkets.includes(pair)){$('bot-status').textContent='Select a trading pair first.';return;}
- monitoring=true;paperSignal=null;let retryDelay=0;const generation=++monitorGeneration;
- if(quoteController&&quotePair!==pair)stopQuotes();if(!quoteController)void startQuotes(pair);
- $('start-bot').querySelector('strong').textContent='STOP';
- $('start-bot').querySelector('small').textContent='Market monitoring';
- $('start-bot').setAttribute('aria-label','Stop market monitoring');
- $('live-status').textContent='MONITORING';
- const cycle=async()=>{
-  if(!monitoring||generation!==monitorGeneration)return;
-  if(document.hidden){$('bot-status').textContent='Monitoring paused while this page is hidden.';monitorTimer=setTimeout(cycle,10000);return;}
-  const run=epoch,timeframe=paperRule(pair).tf;
-  try{const state=readJournal().paper?.[pair];if(state?.stopped){paperSignal=null;$('bot-status').textContent='Paper entries stopped after 3 losses. Monitoring remaining positions. No real orders.';}else{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){retryDelay=0;const a=result.analysis;paperSignal={pair,signal:a.signal,time:Date.now()};recordAnalysis(pair,timeframe,a);signalAlert(pair,a.signal);const j=readJournal();const p=j.paper?.[pair]||{losses:0};const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;$('bot-status').textContent=pair+' · '+timeframe+' · '+a.signal+' · '+open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}}catch(e){paperSignal=null;if(e.status===429)retryDelay=retryDelay?Math.min(300000,retryDelay*2):120000;if(run===epoch&&monitoring&&generation===monitorGeneration)$('bot-status').textContent=e.message||'Monitoring scan failed.';}
-  if(!monitoring||generation!==monitorGeneration)return;
-  const wait=retryDelay||Math.max(60000,paperRule(pair).tf==='M5'?300000:60000);$('bot-status').textContent+=' Next check in '+Math.round(wait/1000)+' seconds.';
-  monitorTimer=setTimeout(cycle,wait);
- };
- cycle();
+ if($('start-bot').disabled)return;
+ if(liveTradingActive){$('live-engine-stop').click();return;}
+ $('live-engine-start').click();
 };
+
 
 let quoteController=null;
 function stopQuotes(){quoteController?.abort();quoteController=null;quotePair=null;paperSignal=null;$('quote-test').textContent='Test live prices';}
