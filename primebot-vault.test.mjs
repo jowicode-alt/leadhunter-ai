@@ -201,3 +201,96 @@ test("normalizes Exness snapshot positions with P/L costs and protective prices"
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("background vault retrieves paginated Exness deal history without exposing credentials", async () => {
+  const values = new Map();
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    requested.push(path);
+    if (path.includes("/v1/trading/access-point")) {
+      return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    }
+    if (path.includes("/v1/history/accounts/123456/deals?")) {
+      return Response.json({
+        items: [
+          { event_time: "2027-01-01T10:00:00Z", deal: {
+            deal_id: "7001", position_id: "9001", type: "close",
+            profit: { amount: "-0.25", currency: "USD" }, commission: "-0.01"
+          } }
+        ],
+        next_cursor: "cursor-next-123",
+        has_more: true
+      });
+    }
+    throw new Error("Unexpected mocked Exness request: " + path);
+  };
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "history-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    const saved = await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(saved.status, 200);
+
+    const response = await vault.fetch(new Request("https://vault.internal/history/deals", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from: "2027-01-01T00:00:00Z", to: "2027-01-02T00:00:00Z", limit: 50 })
+    }));
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.items[0].deal.position_id, "9001");
+    assert.equal(result.nextCursor, "cursor-next-123");
+    assert.equal(result.hasMore, true);
+    assert.ok(requested.some(path => path.includes("from=2027-01-01T00%3A00%3A00Z")));
+    assert.ok(requested.some(path => path.includes("limit=50")));
+    assert.equal(JSON.stringify(result).includes(credentials.privateKey), false);
+
+    const next = await vault.fetch(new Request("https://vault.internal/history/deals", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cursor: "cursor-next-123", limit: 50 })
+    }));
+    assert.equal(next.status, 200);
+    assert.ok(requested.some(path => path.includes("cursor=cursor-next-123")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("deal history rejects malformed ranges before contacting Exness", async () => {
+  const values = new Map();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("Should not call Exness."); };
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "history-invalid-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    const response = await vault.fetch(new Request("https://vault.internal/history/deals", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from: "not-a-date", to: "2027-01-02T00:00:00Z", limit: 500 })
+    }));
+    assert.equal(response.status, 400);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
