@@ -681,11 +681,18 @@ export class PrimeBotVault {
           "/instruments/" + encodeURIComponent(instrument) + "/conditions", credentials.apiKey, privateKey);
         if (conditions.trade_mode === "trading_disabled") throw new Error(instrument + " is disabled for trading.");
         if (Number(conditions.volume_min) > 0.01 || Number(conditions.volume_max) < 0.01) throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+        if (await this.ctx.storage.get("engine-pending-operation")) {
+          throw new Error("A previous Exness order is still awaiting reconciliation. PrimeBot will not risk a duplicate entry.");
+        }
+        if (await this.ctx.storage.get("bot-state") === "trading") {
+          return json({ started: true, executionEnabled: true, backgroundState: "trading",
+            instrument: await this.ctx.storage.get("engine-instrument"),
+            message: "PrimeBot auto trading is already running." });
+        }
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.put("engine-instrument", instrument);
-        await this.ctx.storage.put("engine-position-ids", []);
-        await this.ctx.storage.delete("engine-pending-operation");
-        await this.ctx.storage.put("engine-started-at", new Date().toISOString());
+        if (!Array.isArray(await this.ctx.storage.get("engine-position-ids"))) await this.ctx.storage.put("engine-position-ids", []);
+        if (!await this.ctx.storage.get("engine-started-at")) await this.ctx.storage.put("engine-started-at", new Date().toISOString());
         await this.ctx.storage.put("engine-last-error", null);
         await this.ctx.storage.put("bot-state", "trading");
         await this.ctx.storage.setAlarm(Date.now() + 1000);
