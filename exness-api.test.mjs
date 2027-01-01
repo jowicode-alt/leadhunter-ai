@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { b64url, importExnessPrivateKey, trustedExnessHost } from "./exness-api.js";
+import { b64url, importExnessPrivateKey, signExnessRequest, trustedExnessHost } from "./exness-api.js";
 
 test("imports Exness 128-character Ed25519 private key and matches RFC 8032 vector", async () => {
   const keyHex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
@@ -21,4 +21,19 @@ test("accepts only trusted HTTPS Exness hosts", () => {
   assert.throws(() => trustedExnessHost("https://exness.com.attacker.example"));
   assert.throws(() => trustedExnessHost("https://user:pass@api.exness.com"));
   assert.throws(() => trustedExnessHost("https://api.exness.com/path"));
+});
+
+test("signs Exness POST requests with matching idempotency and JSON body hash", async () => {
+  const keyHex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+  const key = await importExnessPrivateKey(keyHex);
+  const body = {instrument:"EURUSD",side:"buy",volume:"0.01"};
+  const headers = await signExnessRequest("POST","/v1/trading/accounts/123/positions","exnsk-testkey",key,body,"primebot-test-12345");
+  const raw = atob(headers["EXN-DATA"].replace(/-/g,"+").replace(/_/g,"/"));
+  const payload = JSON.parse(raw);
+  assert.equal(payload.method,"POST");
+  assert.equal(payload.idempotency_key,headers["EXN-IDEMPOTENCY-KEY"]);
+  assert.equal(payload.path,"/v1/trading/accounts/123/positions");
+  assert.equal(payload.body_hash,b64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(body)))));
+  assert.equal(headers["EXN-SIGN-VERSION"],"1");
+  assert.throws(()=>signExnessRequest("POST","/x","exnsk-testkey",key,body,"bad"));
 });
