@@ -213,6 +213,8 @@ export default {
         const routes = {
           "/api/background/status": { method: "GET", target: "/status" },
           "/api/background/credentials": { method: "PUT", target: "/credentials" },
+          "/api/background/monitor/start": { method: "POST", target: "/monitor/start" },
+          "/api/background/monitor/stop": { method: "POST", target: "/monitor/stop" },
           "/api/background/credentials/delete": { method: "DELETE", target: "/credentials" },
           "/api/background/start": { method: "POST", target: "/start" },
           "/api/background/stop": { method: "POST", target: "/stop" }
