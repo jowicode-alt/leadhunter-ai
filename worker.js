@@ -505,8 +505,8 @@ export default {
         const positionId = String(input.positionId || "").trim();
         const idempotencyKey = String(input.idempotencyKey || ("primebot-close-" + crypto.randomUUID())).trim();
 
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
-            !keyText || keyText.length > 4096 || !/^\\d{1,20}$/.test(positionId) ||
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
+            !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(positionId) ||
             !/^[A-Za-z0-9._~-]{5,128}$/.test(idempotencyKey)) {
           throw Object.assign(new Error("Invalid Exness account, credentials, position ID or close request ID."), { status: 400 });
         }
@@ -544,7 +544,7 @@ export default {
         const path = basePath + "/positions/" + encodeURIComponent(positionId);
         const ack = await exnessTradeRequest(host, "DELETE", path, apiKey, privateKey, null, idempotencyKey);
         const operationId = String(ack.operation_id || "");
-        if (!/^\\d{1,20}$/.test(operationId)) {
+        if (!/^\d{1,20}$/.test(operationId)) {
           return json({
             accepted: true, closeRequested: true, brokerConfirmedClosed: false,
             accountId, positionId, clientRequestId: ack.client_request_id || idempotencyKey,
