@@ -1,5 +1,6 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const MONITOR_INTERVAL_MS = 60_000;
 
 function decodeHex(value) {
   if (typeof value !== "string" || !/^[0-9a-fA-F]{64}$/.test(value)) {
@@ -47,6 +48,40 @@ export async function decryptCredentials(envelope, secret, associatedData) {
   return JSON.parse(decoder.decode(plaintext));
 }
 
+async function readExness(host, path, apiKey, privateKey) {
+  const headers = await signExnessGet(path, apiKey, privateKey);
+  const response = await fetch(host + path, {
+    method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(12000)
+  });
+  if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected a background monitoring request.");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error_message || data.message || ("Exness background read failed (HTTP " + response.status + ")."));
+  return data;
+}
+
+function safeSnapshot(snapshot) {
+  const source = snapshot?.snapshot || snapshot?.payload || snapshot || {};
+  const state = source.account_state || {};
+  const positions = Array.isArray(source.positions) ? source.positions : [];
+  return {
+    accountState: {
+      ...(state.balance !== undefined ? { balance: state.balance } : {}),
+      ...(state.equity !== undefined ? { equity: state.equity } : {}),
+      ...(state.used_margin !== undefined ? { usedMargin: state.used_margin } : {})
+    },
+    openPositions: positions.map(position => ({
+      ...(position.position_id !== undefined ? { positionId: String(position.position_id) } : {}),
+      ...(position.instrument !== undefined ? { instrument: position.instrument } : {}),
+      ...(position.direction !== undefined ? { direction: position.direction } : {}),
+      ...(position.volume !== undefined ? { volume: position.volume } : {}),
+      ...(position.open_price !== undefined ? { openPrice: position.open_price } : {}),
+      ...(position.state !== undefined ? { state: position.state } : {}),
+      ...(position.stop_loss_price !== undefined ? { stopLossPrice: position.stop_loss_price } : {}),
+      ...(position.take_profit_price !== undefined ? { takeProfitPrice: position.take_profit_price } : {})
+    }))
+  };
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -60,6 +95,27 @@ export class PrimeBotVault {
     this.env = env;
   }
 
+  async readAccountSnapshot(credentials) {
+    const privateKey = await importExnessPrivateKey(credentials.privateKey);
+    const discoveryHost = trustedExnessHost(credentials.discoveryHost);
+    const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(credentials.accountId);
+    const discovery = await readExness(discoveryHost, discoveryPath, credentials.apiKey, privateKey);
+    if (String(discovery.account_id) !== credentials.accountId || typeof discovery.access_point !== "string") {
+      throw new Error("Exness discovery did not return the stored trading account.");
+    }
+    const accessHost = trustedExnessHost(discovery.access_point);
+    const snapshotPath = "/v1/trading/accounts/" + encodeURIComponent(credentials.accountId) + "/snapshot";
+    return safeSnapshot(await readExness(accessHost, snapshotPath, credentials.apiKey, privateKey));
+  }
+
+  async saveMonitorSnapshot(credentials) {
+    const snapshot = await this.readAccountSnapshot(credentials);
+    const monitoredAt = Date.now();
+    await this.ctx.storage.put("monitor-snapshot", { ...snapshot, monitoredAt });
+    await this.ctx.storage.put("monitor-last-error", null);
+    return { ...snapshot, monitoredAt };
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const aad = this.ctx.id.toString();
@@ -69,8 +125,12 @@ export class PrimeBotVault {
       return json({
         credentialsStored: Boolean(envelope),
         backgroundState: state,
+        monitorActive: state === "monitoring",
+        monitorIntervalMs: MONITOR_INTERVAL_MS,
+        lastSnapshot: await this.ctx.storage.get("monitor-snapshot") || null,
+        lastMonitorError: await this.ctx.storage.get("monitor-last-error") || null,
         executionEnabled: false,
-        engine: "safety-gated-not-enabled"
+        engine: "read-only-background-monitor"
       });
     }
     if (request.method === "PUT" && url.pathname === "/credentials") {
@@ -89,30 +149,79 @@ export class PrimeBotVault {
       }
       if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ error: "Secure background storage is not configured." }, 503);
       try {
+        trustedExnessHost(discoveryHost);
         const envelope = await encryptCredentials({ accountId, apiKey, privateKey, discoveryHost }, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
+        await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.put("credentials", envelope);
         await this.ctx.storage.put("bot-state", "stopped");
+        await this.ctx.storage.delete("monitor-snapshot");
+        await this.ctx.storage.delete("monitor-last-error");
         return json({ stored: true, encrypted: true, executionEnabled: false });
       } catch {
         return json({ error: "Could not encrypt and store the Exness credentials." }, 503);
       }
     }
     if (request.method === "DELETE" && url.pathname === "/credentials") {
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.delete("credentials");
+      await this.ctx.storage.delete("monitor-snapshot");
+      await this.ctx.storage.delete("monitor-last-error");
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
+    if (request.method === "POST" && url.pathname === "/monitor/start") {
+      const envelope = await this.ctx.storage.get("credentials");
+      if (!envelope) return json({ started: false, error: "Save encrypted Exness credentials before starting background monitoring." }, 409);
+      if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ started: false, error: "Secure background storage is not configured." }, 503);
+      try {
+        const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
+        const snapshot = await this.saveMonitorSnapshot(credentials);
+        await this.ctx.storage.put("bot-state", "monitoring");
+        await this.ctx.storage.setAlarm(Date.now() + MONITOR_INTERVAL_MS);
+        return json({ started: true, backgroundState: "monitoring", executionEnabled: false, intervalMs: MONITOR_INTERVAL_MS, snapshot });
+      } catch (error) {
+        return json({ started: false, error: error.message || "Could not start read-only background monitoring." }, 502);
+      }
+    }
+
+    if (request.method === "POST" && url.pathname === "/monitor/stop") {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.put("bot-state", "stopped");
+      return json({ stopped: true, backgroundState: "stopped", executionEnabled: false });
+    }
+
     if (request.method === "POST" && url.pathname === "/start") {
       return json({
         started: false,
         executionEnabled: false,
-        error: "The live background trading engine is not enabled. No orders were submitted."
+        error: "Live background trading is not enabled. Read-only monitoring is available separately; no orders were submitted."
       }, 409);
     }
     if (request.method === "POST" && url.pathname === "/stop") {
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ stopped: true, executionEnabled: false, message: "Background trading is stopped; no new orders can be started." });
     }
     return json({ error: "Background service endpoint not found." }, 404);
+  }
+
+  async alarm() {
+    if (await this.ctx.storage.get("bot-state") !== "monitoring") return;
+    const envelope = await this.ctx.storage.get("credentials");
+    if (!envelope || !this.env.PRIMEBOT_ENCRYPTION_KEY) {
+      await this.ctx.storage.put("bot-state", "stopped");
+      await this.ctx.storage.put("monitor-last-error", "Encrypted Exness credentials or the encryption key are unavailable.");
+      return;
+    }
+    try {
+      const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
+      await this.saveMonitorSnapshot(credentials);
+    } catch (error) {
+      await this.ctx.storage.put("monitor-last-error", error.message || "Background account snapshot failed.");
+    } finally {
+      if (await this.ctx.storage.get("bot-state") === "monitoring") {
+        await this.ctx.storage.setAlarm(Date.now() + MONITOR_INTERVAL_MS);
+      }
+    }
   }
 }
