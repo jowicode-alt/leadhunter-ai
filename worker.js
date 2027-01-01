@@ -136,7 +136,7 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/api/exness/trade/open") {
       try {
-        const userId = await requireFirebaseUser(request, env);
+        await requireFirebaseUser(request, env);
         const input = await request.json();
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
