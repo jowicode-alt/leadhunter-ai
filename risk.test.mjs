@@ -90,7 +90,7 @@ test("FX take-profit prices target ten cents at 0.01 lot", () => {
     conditions:conditions(), bid:1.1000, ask:1.1002
   });
   assert.equal(buy.takeProfitPrice,"1.10030");
-  assert.equal(sell.takeProfitPrice,"1.10090");
+  assert.equal(sell.takeProfitPrice,"1.09990");
   assert.equal(buy.targetUsd,0.10);
 });
 
@@ -106,7 +106,7 @@ test("gold and bitcoin take-profit prices use their separate cash targets", () =
     bid:90000, ask:90010
   });
   assert.equal(gold.takeProfitPrice,"2051.20");
-  assert.equal(bitcoin.takeProfitPrice,"89810.00");
+  assert.equal(bitcoin.takeProfitPrice,"89980.00");
   assert.equal(gold.targetUsd,1);
   assert.equal(bitcoin.targetUsd,0.20);
 });
