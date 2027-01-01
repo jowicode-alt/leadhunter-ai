@@ -35,5 +35,5 @@ test("signs Exness POST requests with matching idempotency and JSON body hash", 
   assert.equal(payload.path,"/v1/trading/accounts/123/positions");
   assert.equal(payload.body_hash,b64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(body)))));
   assert.equal(headers["EXN-SIGN-VERSION"],"1");
-  assert.throws(()=>signExnessRequest("POST","/x","exnsk-testkey",key,body,"bad"));
+  await assert.rejects(()=>signExnessRequest("POST","/x","exnsk-testkey",key,body,"bad"));
 });
