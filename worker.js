@@ -204,7 +204,11 @@ export default {
         backend: "online",
         firebaseAuth: "required for broker connection",
         exness: "authenticated connection; live trading endpoints require explicit confirmation",
-        credentialStorage: "per-user encrypted Durable Object vault configured",
+        credentialStorage: env.PRIMEBOT_VAULT ? "Durable Object binding available at runtime" : "Durable Object binding MISSING at runtime",
+        diagnostics: {
+          backgroundVaultBinding: Boolean(env.PRIMEBOT_VAULT),
+          encryptionKeyConfigured: Boolean(env.PRIMEBOT_ENCRYPTION_KEY)
+        },
         trading: "guarded live endpoints available; encrypted read-only background monitoring is available; automated live execution remains disabled pending verified protective exits and risk controls"
       });
     }
