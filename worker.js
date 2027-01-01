@@ -353,6 +353,10 @@ export default {
         return json({ instrument, conditions: {
           tradeMode: conditions.trade_mode ?? null,
           executionMode: conditions.exec_mode ?? null,
+          calculationMode: conditions.calc_mode ?? null,
+          baseCurrency: conditions.base_currency ?? null,
+          quoteCurrency: conditions.quote_currency ?? null,
+          contractSize: conditions.contract_size ?? null,
           volumeMin: conditions.volume_min ?? null,
           volumeMax: conditions.volume_max ?? null,
           volumeStep: conditions.volume_step ?? null,
