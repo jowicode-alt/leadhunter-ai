@@ -339,7 +339,7 @@ export default {
         const keyText = String(input.privateKey || "").trim();
         const instrument = String(input.instrument || "").trim().toUpperCase();
         const allowed = new Set(["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD", "XAUUSD", "BTCUSD"]);
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
             !keyText || keyText.length > 4096 || !allowed.has(instrument)) {
           throw Object.assign(new Error("Invalid Exness account, credentials or instrument."), { status: 400 });
         }
