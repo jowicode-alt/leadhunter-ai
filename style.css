@@ -53,3 +53,14 @@ footer{margin-top:30px;color:#667990}
 #analysis-result p{margin:7px 0}
 @media(min-width:650px){.shell{padding-left:32px;padding-right:32px}.metrics{gap:14px}.monitor-card{padding:22px}}
 @media(max-width:460px){.shell{padding:16px 15px 28px}.topbar{margin-bottom:22px}.metrics{gap:7px}.metrics article{padding:12px 8px}.quick-links{gap:7px}.monitor-card{padding:15px}}
+
+/* Primary live auto-trading control */
+.live-control{padding:32px 0 26px}
+.live-control .start-button{width:176px;height:176px;border:2px solid #3bd9b2;box-shadow:0 0 0 8px #39d6b010,0 16px 42px #0006}
+.live-control .start-button strong{font-size:25px;letter-spacing:.1em}
+.live-control .start-button small{font-size:10px;letter-spacing:.13em;font-weight:750}
+.live-control .start-button:disabled{opacity:.5;filter:grayscale(.5)}
+.live-control #live-status{margin-top:5px}
+#live-execution-details{padding:14px 17px}
+#live-execution-details #live-engine-start,#live-execution-details #live-engine-stop{display:none}
+.risk-lockout-panel{margin-top:12px}
