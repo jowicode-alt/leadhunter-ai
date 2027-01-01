@@ -454,3 +454,73 @@ test("background execution opens five FX positions only after Exness confirms ea
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("three confirmed losing bot positions trigger the persistent entry lockout", async () => {
+  const values = new Map([
+    ["bot-state", "trading"],
+    ["engine-instrument", "EURUSD"],
+    ["engine-position-ids", ["9001", "9002", "9003"]],
+    ["engine-started-at", new Date(Date.now() - 120000).toISOString()],
+    ["exness-access-host", "https://ap-1.exness.com"]
+  ]);
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  const originalFetch = globalThis.fetch;
+  const now = Date.now();
+  const candles = Array.from({ length: 100 }, (_, i) => {
+    const close = 1.1 + i * 0.00002 + 0.001 * Math.sin(i / 3);
+    return { time: new Date(now - (100 - i) * 300000).toISOString(),
+      bid: { open: close, high: close + 0.0001, low: close - 0.0001, close } };
+  });
+  const deals = [];
+  for (let i = 1; i <= 3; i++) {
+    const opened = new Date(now - 90000 + i * 1000).toISOString();
+    const closed = new Date(now - 60000 + i * 1000).toISOString();
+    deals.push({ event_time: opened, deal: { deal_id: "o" + i, position_id: String(9000 + i), type: "open", volume: "0.01", commission: "0", currency: "USD" } });
+    deals.push({ event_time: closed, deal: { deal_id: "c" + i, position_id: String(9000 + i), type: "close", volume: "0.01", profit: "-1.00", commission: "0", currency: "USD" } });
+  }
+  const submitted = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url.includes("/configuration/accounts/123456/account")) return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
+    if (url.includes("/snapshot")) return Response.json({ account_state: { balance: "50", equity: "50" }, positions: [] });
+    if (url.includes("/history/accounts/123456/deals")) return Response.json({ items: deals, has_more: false });
+    if (url.includes("/instruments/EURUSD/conditions")) return Response.json({
+      trade_mode: "full", order_types: ["market"], volume_min: "0.01", volume_max: "100", volume_step: "0.01",
+      contract_size: "100000", point_digits: 5, base_currency: "EUR", quote_currency: "USD", calc_mode: "forex"
+    });
+    if (url.includes("/candles") && url.includes("price_type=both")) return Response.json({
+      candles: [{ time: new Date(Date.now()).toISOString(), bid: { close: 1.1 }, ask: { close: 1.1002 } }]
+    });
+    if (url.includes("/candles")) return Response.json({ candles });
+    if (url.endsWith("/positions") && init.method === "POST") { submitted.push(JSON.parse(init.body)); return Response.json({ operation_id: "99", status: "accepted" }); }
+    throw new Error("Unexpected mocked Exness request: " + url);
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "loss-lock-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    // Restore the execution state after credential setup clears previous bot state.
+    for (const [key, value] of [
+      ["bot-state", "trading"], ["engine-instrument", "EURUSD"],
+      ["engine-position-ids", ["9001", "9002", "9003"]],
+      ["engine-started-at", new Date(Date.now() - 120000).toISOString()],
+      ["exness-access-host", "https://ap-1.exness.com"]
+    ]) await storage.put(key, value);
+    await vault.alarm();
+    assert.equal(values.get("loss-streak"), 3);
+    assert.equal(values.get("entry-lock"), true);
+    assert.equal((await storage.get("engine-position-ids")).length, 0);
+    assert.equal(submitted.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
