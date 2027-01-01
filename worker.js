@@ -207,6 +207,8 @@ export default {
         credentialStorage: env.PRIMEBOT_VAULT ? "Durable Object binding available at runtime" : "Durable Object binding MISSING at runtime",
         diagnostics: {
           backgroundVaultBinding: Boolean(env.PRIMEBOT_VAULT),
+          runtimeBindingNames: Object.keys(env),
+          vaultBindingType: typeof env.PRIMEBOT_VAULT,
           encryptionKeyConfigured: Boolean(env.PRIMEBOT_ENCRYPTION_KEY)
         },
         trading: "guarded live endpoints available; encrypted read-only background monitoring is available; automated live execution remains disabled pending verified protective exits and risk controls"
