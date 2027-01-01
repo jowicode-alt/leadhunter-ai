@@ -7,6 +7,7 @@ on:
       - "exness-api.js"
       - "strategy.mjs"
       - "wrangler.toml"
+      - ".github/workflows/cloudflare-worker-deploy.yml"
   workflow_dispatch:
 jobs:
   deploy:
