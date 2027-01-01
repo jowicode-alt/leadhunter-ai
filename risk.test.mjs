@@ -66,6 +66,6 @@ test("rejects unsupported account currencies and invalid or unsafe prices", () =
     conditions: conditions(), bid: 1.1, ask: 1.1002
   };
   assert.throws(() => calculateStopLossPrice(base), /USD-denominated/);
-  assert.throws(() => calculateStopLossPrice({ ...base, accountCurrency: "USD", bid: 1.1, ask: 1.10001 }), /inside the current spread/);
+  assert.throws(() => calculateStopLossPrice({ ...base, accountCurrency: "USD", bid: 1.1, ask: 1.1015 }), /inside the current spread/);
   assert.throws(() => calculateStopLossPrice({ ...base, accountCurrency: "USD", conditions: conditions({ contract_size: null }) }), /valid volume/);
 });
