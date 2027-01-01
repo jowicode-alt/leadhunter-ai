@@ -6,6 +6,7 @@ import { reconcileClosedPositions } from "./deal-history.mjs";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const MONITOR_INTERVAL_MS = 60_000;
+const EXECUTION_INTERVAL_MS = 10_000;
 
 function decodeHex(value) {
   if (typeof value !== "string" || !/^[0-9a-fA-F]{64}$/.test(value)) {
@@ -320,7 +321,13 @@ export class PrimeBotVault {
     const locked = (await this.ctx.storage.get("entry-lock")) === true;
     const conditionsPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
       "/instruments/" + encodeURIComponent(instrument) + "/conditions";
-    const conditions = await readExness(host, conditionsPath, credentials.apiKey, privateKey);
+    const conditionsCache = await this.ctx.storage.get("engine-conditions-cache");
+    let conditions = conditionsCache?.instrument === instrument && conditionsCache.expiresAt > Date.now()
+      ? conditionsCache.value : null;
+    if (!conditions) {
+      conditions = await readExness(host, conditionsPath, credentials.apiKey, privateKey);
+      await this.ctx.storage.put("engine-conditions-cache", { instrument, value: conditions, expiresAt: Date.now() + 600_000 });
+    }
     const timeframe = ["XAUUSD", "BTCUSD"].includes(instrument) ? "M1" : "M5";
     const from = new Date().toISOString();
     const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
@@ -419,6 +426,7 @@ export class PrimeBotVault {
         backgroundState: state,
         monitorActive: state === "monitoring",
         monitorIntervalMs: MONITOR_INTERVAL_MS,
+        executionIntervalMs: EXECUTION_INTERVAL_MS,
         lastSnapshot: await this.ctx.storage.get("monitor-snapshot") || null,
         lastMonitorError: await this.ctx.storage.get("monitor-last-error") || null,
         lossStreak: await this.ctx.storage.get("loss-streak") || 0,
@@ -696,7 +704,7 @@ export class PrimeBotVault {
         await this.ctx.storage.put("engine-last-error", null);
         await this.ctx.storage.put("bot-state", "trading");
         await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument, timeframe: ["XAUUSD","BTCUSD"].includes(instrument) ? "M1" : "M5", intervalMs: MONITOR_INTERVAL_MS, snapshot, message: "PrimeBot live execution is armed. The first cycle will validate a fresh signal and attach broker-side stop-loss and take-profit prices before any entry." });
+        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument, timeframe: ["XAUUSD","BTCUSD"].includes(instrument) ? "M1" : "M5", intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot live execution is armed. The first cycle will validate a fresh signal and attach broker-side stop-loss and take-profit prices before any entry." });
       } catch (error) {
         return json({ started: false, executionEnabled: false, error: error.message || "Could not start Exness auto trading." }, 409);
       }
@@ -718,7 +726,7 @@ export class PrimeBotVault {
       await this.ctx.storage.put("monitor-last-error", "Encrypted Exness credentials or the encryption key are unavailable.");
       return;
     }
-    let nextDelay = MONITOR_INTERVAL_MS;
+    let nextDelay = state === "trading" ? EXECUTION_INTERVAL_MS : MONITOR_INTERVAL_MS;
     try {
       const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
       if (state === "trading") {
