@@ -2,6 +2,7 @@
 import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExnessHost } from "./exness-api.js";
 import { analyzeCandles } from "./strategy.mjs";
 import { PrimeBotVault } from "./primebot-vault.js";
+import { calculateStopLossPrice } from "./risk.mjs";
 
 export { PrimeBotVault };
 
@@ -62,6 +63,19 @@ function decimalToScaled(value, scale) {
   const [whole, fraction = ""] = text.split(".");
   if (fraction.length > scale) return null;
   return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
+}
+
+export function extractCurrentBidAsk(data, now = Date.now()) {
+  const rows = Array.isArray(data?.candles) ? data.candles : [];
+  const candle = rows[rows.length - 1];
+  const bid = Number(candle?.bid?.close ?? candle?.bid_close);
+  const ask = Number(candle?.ask?.close ?? candle?.ask_close);
+  const time = Date.parse(candle?.time || "");
+  if (!candle || !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid ||
+      !Number.isFinite(time) || time > now + 5000 || now - time > 180000) {
+    throw new Error("Exness did not return a fresh, valid bid/ask candle. No order was submitted.");
+  }
+  return { bid, ask, candleTime: candle.time };
 }
 
 export function validateInstrumentVolume(volume, conditions) {
@@ -426,12 +440,28 @@ export default {
           throw Object.assign(new Error("The requested " + volume + " lot size does not satisfy Exness volume_min, volume_max and volume_step for " + instrument + "."), { status: 400 });
         }
 
+        const accountCurrency = account.settings?.currency ?? account.currency;
+        if (String(accountCurrency || "").toUpperCase() !== "USD") {
+          throw Object.assign(new Error("Automatic cash-risk stops currently require a USD-denominated Exness account. No order was submitted."), { status: 403 });
+        }
+
+        const candleFrom = new Date(Date.now() - 120000).toISOString();
+        const quotePath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
+          "instrument=" + encodeURIComponent(instrument) +
+          "&price_type=both&timeframe=M1&from=" + encodeURIComponent(candleFrom) + "&count=1";
+        const quoteData = await exnessRead(host, quotePath, apiKey, privateKey);
+        const quote = extractCurrentBidAsk(quoteData);
+        const risk = calculateStopLossPrice({
+          instrument, side, volume, accountCurrency, conditions,
+          bid: quote.bid, ask: quote.ask
+        });
+
         const idempotencyKey = "primebot-" + crypto.randomUUID();
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions";
 
         const ack = await exnessTradeRequest(
           host, "POST", path, apiKey, privateKey,
-          { instrument, side, volume },
+          { instrument, side, volume, stop_loss_price: risk.stopLossPrice },
           idempotencyKey
         );
 
@@ -442,6 +472,9 @@ export default {
           instrument,
           side,
           volume,
+          stopLossPrice: risk.stopLossPrice,
+          configuredMaxLossUsd: risk.riskUsd,
+          quote: { bid: quote.bid, ask: quote.ask, candleTime: quote.candleTime },
           operationId: ack.operation_id,
           clientRequestId: ack.client_request_id || idempotencyKey,
           status: ack.status || "accepted",
