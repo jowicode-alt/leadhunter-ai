@@ -29,7 +29,10 @@ test("vault stores ciphertext only and never returns credentials", async () => {
     storage: {
       get: async key => values.get(key),
       put: async (key, value) => values.set(key, value),
-      delete: async key => values.delete(key)
+      delete: async key => values.delete(key),
+      getAlarm: async () => values.get("alarm") ?? null,
+      setAlarm: async when => values.set("alarm", when),
+      deleteAlarm: async () => values.delete("alarm")
     }
   };
   const vault = new PrimeBotVault(ctx, { PRIMEBOT_ENCRYPTION_KEY: secret });
@@ -53,4 +56,45 @@ test("vault refuses live start until the verified engine is implemented", async 
   const response = await vault.fetch(new Request("https://vault.internal/start", { method: "POST" }));
   assert.equal(response.status, 409);
   assert.equal((await response.json()).started, false);
+});
+
+
+test("read-only monitor cannot start without encrypted credentials", async () => {
+  const values = new Map();
+  const vault = new PrimeBotVault({
+    id: { toString: () => "monitor-user" },
+    storage: {
+      get: async key => values.get(key),
+      put: async (key, value) => values.set(key, value),
+      delete: async key => values.delete(key),
+      getAlarm: async () => values.get("alarm") ?? null,
+      setAlarm: async when => values.set("alarm", when),
+      deleteAlarm: async () => values.delete("alarm")
+    }
+  }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+  const response = await vault.fetch(new Request("https://vault.internal/monitor/start", { method: "POST" }));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).started, false);
+  assert.equal(values.get("bot-state"), undefined);
+});
+
+test("monitor stop cancels its alarm and never enables execution", async () => {
+  const values = new Map([["bot-state", "monitoring"], ["alarm", Date.now() + 60000]]);
+  const vault = new PrimeBotVault({
+    id: { toString: () => "monitor-user" },
+    storage: {
+      get: async key => values.get(key),
+      put: async (key, value) => values.set(key, value),
+      delete: async key => values.delete(key),
+      getAlarm: async () => values.get("alarm") ?? null,
+      setAlarm: async when => values.set("alarm", when),
+      deleteAlarm: async () => values.delete("alarm")
+    }
+  }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+  const response = await vault.fetch(new Request("https://vault.internal/monitor/stop", { method: "POST" }));
+  const result = await response.json();
+  assert.equal(result.stopped, true);
+  assert.equal(result.executionEnabled, false);
+  assert.equal(values.get("bot-state"), "stopped");
+  assert.equal(values.has("alarm"), false);
 });
