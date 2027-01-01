@@ -168,8 +168,8 @@ export default {
         backend: "online",
         firebaseAuth: "required for broker connection",
         exness: "authenticated connection; live trading endpoints require explicit confirmation",
-        credentialStorage: "credentials supplied per signed request; not stored server-side",
-        trading: "guarded endpoints available; background execution not configured"
+        credentialStorage: "per-user encrypted Durable Object vault configured",
+        trading: "guarded live endpoints available; background execution remains disabled until its scheduler and risk controls are validated"
       });
     }
 
@@ -191,6 +191,7 @@ export default {
         const routes = {
           "/api/background/status": { method: "GET", target: "/status" },
           "/api/background/credentials": { method: "PUT", target: "/credentials" },
+          "/api/background/credentials/delete": { method: "DELETE", target: "/credentials" },
           "/api/background/start": { method: "POST", target: "/start" },
           "/api/background/stop": { method: "POST", target: "/stop" }
         };
