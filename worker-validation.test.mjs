@@ -93,7 +93,10 @@ test("live market entry sends the calculated cash-risk stop with the Exness orde
         privateKey: "a".repeat(128), discoveryHost: "https://api.exness.com",
         instrument: "EURUSD", side: "buy", volume: "0.01", confirmLiveTrading: true
       })
-    }), { FIREBASE_WEB_API_KEY: "test-key" });
+    }), {
+      FIREBASE_WEB_API_KEY: "test-key",
+      PRIMEBOT_VAULT: { idFromName: id => id, get: () => ({ fetch: async () => Response.json({ allowed: true, locked: false }) }) }
+    });
     const result = await response.json();
     assert.equal(response.status, 200);
     assert.equal(result.stopLossPrice, "1.09920");
@@ -184,6 +187,40 @@ test("pending Exness close operation is never reported as closed", async () => {
     assert.equal(result.closeRequested, true);
     assert.equal(result.brokerConfirmedClosed, false);
     assert.equal(result.status, "pending");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("worker blocks new live entries when persistent loss lockout is active", async () => {
+  const originalFetch = globalThis.fetch;
+  let brokerCalls = 0;
+  globalThis.fetch = async input => {
+    const url = String(input);
+    if (url.includes("identitytoolkit.googleapis.com")) return Response.json({ users: [{ localId: "test-user" }] });
+    brokerCalls++;
+    throw new Error("Broker must not be contacted while locked.");
+  };
+  try {
+    const response = await worker.fetch(new Request("https://worker.test/api/exness/trade/open", {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        accountId: "123456", apiKey: "exnsk-examplekey123",
+        privateKey: "a".repeat(128), discoveryHost: "https://api.exness.com",
+        instrument: "EURUSD", side: "buy", volume: "0.01", confirmLiveTrading: true
+      })
+    }), {
+      FIREBASE_WEB_API_KEY: "test-key",
+      PRIMEBOT_VAULT: { idFromName: id => id, get: () => ({ fetch: async () => Response.json({
+        allowed: false, locked: true, lossStreak: 3, reason: "Three consecutive losses"
+      }) }) }
+    });
+    const result = await response.json();
+    assert.equal(response.status, 423);
+    assert.match(result.error, /locked/);
+    assert.equal(brokerCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
