@@ -211,7 +211,8 @@ export default {
           vaultBindingType: typeof env.PRIMEBOT_VAULT,
           encryptionKeyConfigured: Boolean(env.PRIMEBOT_ENCRYPTION_KEY)
         },
-        trading: "guarded Exness live execution is available through explicit authenticated activation; broker-side SL/TP, asynchronous operation confirmation, position caps and loss lockout are enforced"
+        trading: "guarded Exness live execution is available through explicit authenticated activation; broker-side SL/TP, asynchronous operation confirmation, position caps and loss lockout are enforced",
+        executionSchedule: "Durable Object alarms scheduled every 10 seconds while live execution is active; actual alarm delivery can be delayed by the platform"
       });
     }
 
