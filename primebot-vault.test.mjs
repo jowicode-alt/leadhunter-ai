@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { encryptCredentials, decryptCredentials, PrimeBotVault } from "./primebot-vault.js";
+
+const secret = "0123456789abcdef".repeat(4);
+const credentials = {
+  accountId: "123456",
+  apiKey: "exnsk-examplekey123",
+  privateKey: "a".repeat(128),
+  discoveryHost: "https://api.exness.com"
+};
+
+test("encrypts credentials and decrypts only with the same key and user scope", async () => {
+  const encrypted = await encryptCredentials(credentials, secret, "user-a");
+  assert.notEqual(encrypted.ciphertext, btoa(JSON.stringify(credentials)));
+  assert.deepEqual(await decryptCredentials(encrypted, secret, "user-a"), credentials);
+  await assert.rejects(() => decryptCredentials(encrypted, secret, "user-b"));
+  await assert.rejects(() => decryptCredentials(encrypted, "f".repeat(64), "user-a"));
+});
+
+test("rejects malformed encryption secrets", async () => {
+  await assert.rejects(() => encryptCredentials(credentials, "not-a-key", "user-a"));
+});
+
+test("vault stores ciphertext only and never returns credentials", async () => {
+  const values = new Map();
+  const ctx = {
+    id: { toString: () => "firebase-user-1" },
+    storage: {
+      get: async key => values.get(key),
+      put: async (key, value) => values.set(key, value),
+      delete: async key => values.delete(key)
+    }
+  };
+  const vault = new PrimeBotVault(ctx, { PRIMEBOT_ENCRYPTION_KEY: secret });
+  const put = await vault.fetch(new Request("https://vault.internal/credentials", {
+    method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+  }));
+  assert.equal(put.status, 200);
+  const envelope = values.get("credentials");
+  assert.ok(envelope?.ciphertext);
+  assert.equal(JSON.stringify(envelope).includes(credentials.privateKey), false);
+  const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
+  assert.equal(status.credentialsStored, true);
+  assert.equal(status.executionEnabled, false);
+  assert.equal(status.backgroundState, "stopped");
+  const stored = await decryptCredentials(envelope, secret, "firebase-user-1");
+  assert.deepEqual(stored, credentials);
+});
+
+test("vault refuses live start until the verified engine is implemented", async () => {
+  const vault = new PrimeBotVault({ id: { toString: () => "u" }, storage: { get: async () => null, put: async () => {}, delete: async () => {} } }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+  const response = await vault.fetch(new Request("https://vault.internal/start", { method: "POST" }));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).started, false);
+});
