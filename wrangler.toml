@@ -2,9 +2,12 @@ name = "leadhunter-ai"
 main = "worker.js"
 compatibility_date = "2026-12-31"
 workers_dev = true
-[[durable_objects.bindings]]
+
+[[unsafe.bindings]]
 name = "PRIMEBOT_VAULT"
+type = "durable_object_namespace"
 class_name = "PrimeBotVault"
+namespace_id = "6f98bfa9a3c24259880a6cb4e789bd1a"
 
 [[migrations]]
 tag = "v1"
