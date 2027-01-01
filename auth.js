@@ -142,7 +142,7 @@ $('start-bot').onclick=()=>{
  if(!signedInUser||!verifiedAccountId||!brokerSession){$('bot-status').textContent='Verify your broker account first.';return;}
  if(marketBusy){$('bot-status').textContent='Wait for the current analysis to finish.';return;}
  const pair=$('bot-pair').value;if(!monitoredMarkets.includes(pair)){$('bot-status').textContent='Select a trading pair first.';return;}
- monitoring=true;paperSignal=null;const generation=++monitorGeneration;
+ monitoring=true;paperSignal=null;let retryDelay=0;const generation=++monitorGeneration;
  if(quoteController&&quotePair!==pair)stopQuotes();if(!quoteController)void startQuotes(pair);
  $('start-bot').querySelector('strong').textContent='STOP';
  $('start-bot').querySelector('small').textContent='Market monitoring';
@@ -152,10 +152,10 @@ $('start-bot').onclick=()=>{
   if(!monitoring||generation!==monitorGeneration)return;
   if(document.hidden){$('bot-status').textContent='Monitoring paused while this page is hidden.';monitorTimer=setTimeout(cycle,10000);return;}
   const run=epoch,timeframe=paperRule(pair).tf;
-  try{const state=readJournal().paper?.[pair];if(state?.stopped){paperSignal=null;$('bot-status').textContent='Paper entries stopped after 3 losses. Monitoring remaining positions. No real orders.';}else{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){const a=result.analysis;paperSignal={pair,signal:a.signal,time:Date.now()};recordAnalysis(pair,timeframe,a);signalAlert(pair,a.signal);const j=readJournal();const p=j.paper?.[pair]||{losses:0};const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;$('bot-status').textContent=pair+' · '+timeframe+' · '+a.signal+' · '+open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}}catch(e){paperSignal=null;if(run===epoch&&monitoring&&generation===monitorGeneration)$('bot-status').textContent=e.message||'Monitoring scan failed.';}
+  try{const state=readJournal().paper?.[pair];if(state?.stopped){paperSignal=null;$('bot-status').textContent='Paper entries stopped after 3 losses. Monitoring remaining positions. No real orders.';}else{const result=await post('/api/exness/analyze',{...brokerSession,instrument:pair,timeframe});if(run===epoch&&monitoring&&generation===monitorGeneration){retryDelay=0;const a=result.analysis;paperSignal={pair,signal:a.signal,time:Date.now()};recordAnalysis(pair,timeframe,a);signalAlert(pair,a.signal);const j=readJournal();const p=j.paper?.[pair]||{losses:0};const open=j.trades.filter(t=>t.paperRule&&t.instrument===pair&&t.status==='OPEN').length;$('bot-status').textContent=pair+' · '+timeframe+' · '+a.signal+' · '+open+' paper positions · Consecutive losses: '+p.losses+' · No real orders.';}}}catch(e){paperSignal=null;if(e.status===429)retryDelay=retryDelay?Math.min(300000,retryDelay*2):120000;if(run===epoch&&monitoring&&generation===monitorGeneration)$('bot-status').textContent=e.message||'Monitoring scan failed.';}
   if(!monitoring||generation!==monitorGeneration)return;
-  $('bot-status').textContent+=' Next check in 60 seconds.';
-  monitorTimer=setTimeout(cycle,60000);
+  const wait=retryDelay||Math.max(60000,paperRule(pair).tf==='M5'?300000:60000);$('bot-status').textContent+=' Next check in '+Math.round(wait/1000)+' seconds.';
+  monitorTimer=setTimeout(cycle,wait);
  };
  cycle();
 };
