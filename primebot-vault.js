@@ -343,19 +343,24 @@ export class PrimeBotVault {
     });
 
     if (plan.allowed && plan.orders.length) {
-      const order = plan.orders[0];
-      const idempotencyKey = "primebot-" + crypto.randomUUID();
-      const baselinePositionIds = snapshot.openPositions.map(p => p.positionId);
-      await this.ctx.storage.put("engine-pending-operation", {
-        action: "open", instrument, side: order.side, idempotencyKey,
-        baselinePositionIds, requestedAt: new Date().toISOString()
-      });
-      try {
-        const ack = await mutateExness(host, "POST", basePath + "/positions", credentials.apiKey, privateKey, {
-          instrument, side: order.side, volume: order.volume,
-          stop_loss_price: order.stop_loss_price,
-          take_profit_price: order.take_profit_price
-        }, idempotencyKey);
+      for (const order of plan.orders) {
+        const idempotencyKey = "primebot-" + crypto.randomUUID();
+        const baselinePositionIds = snapshot.openPositions.map(p => p.positionId);
+        await this.ctx.storage.put("engine-pending-operation", {
+          action: "open", instrument, side: order.side, idempotencyKey,
+          baselinePositionIds, requestedAt: new Date().toISOString()
+        });
+        let ack;
+        try {
+          ack = await mutateExness(host, "POST", basePath + "/positions", credentials.apiKey, privateKey, {
+            instrument, side: order.side, volume: order.volume,
+            stop_loss_price: order.stop_loss_price,
+            take_profit_price: order.take_profit_price
+          }, idempotencyKey);
+        } catch (error) {
+          if (error.status) await this.ctx.storage.delete("engine-pending-operation");
+          throw error;
+        }
         const operationId = String(ack.operation_id || "");
         if (!/^\d{1,20}$/.test(operationId)) {
           await this.ctx.storage.put("engine-pending-operation", {
@@ -364,13 +369,29 @@ export class PrimeBotVault {
           });
           throw new Error("Exness accepted an order request without a usable operation ID. Duplicate entries are blocked pending snapshot reconciliation.");
         }
-        await this.ctx.storage.put("engine-pending-operation", {
+        const pendingRecord = {
           action: "open", instrument, side: order.side, idempotencyKey,
           operationId, baselinePositionIds, requestedAt: new Date().toISOString()
-        });
-      } catch (error) {
-        if (error.status) await this.ctx.storage.delete("engine-pending-operation");
-        throw error;
+        };
+        await this.ctx.storage.put("engine-pending-operation", pendingRecord);
+        const operation = await readExness(host, basePath + "/operations/" + encodeURIComponent(operationId), credentials.apiKey, privateKey);
+        const operationStatus = String(operation.status ?? operation.operation?.status ?? "").toLowerCase();
+        if (operationStatus !== "confirmed") {
+          if (operationStatus === "rejected" || operationStatus === "failed") {
+            await this.ctx.storage.delete("engine-pending-operation");
+            throw new Error("Exness " + operationStatus + " a live order: " + String(operation.error_message || operation.error_code || "no reason supplied"));
+          }
+          throw new Error("Exness accepted a live order but has not confirmed it yet. PrimeBot will verify it before sending another order.");
+        }
+        const refreshed = normalizeBrokerSnapshot(await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey));
+        const baseline = new Set(baselinePositionIds);
+        const found = refreshed.openPositions.filter(p => !baseline.has(p.positionId) &&
+          p.instrument === instrument && p.direction === order.side && p.volume === order.volume);
+        if (!found.length) throw new Error("Exness confirmed the order, but the position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
+        managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
+        await this.ctx.storage.put("engine-position-ids", managedIds);
+        await this.ctx.storage.delete("engine-pending-operation");
+        snapshot = refreshed;
       }
     }
 
@@ -676,7 +697,6 @@ export class PrimeBotVault {
     if (request.method === "POST" && url.pathname === "/stop") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.put("bot-state", "stopped");
-      await this.ctx.storage.delete("engine-pending-operation");
       return json({ stopped: true, executionEnabled: false, message: "New entries are stopped. Any positions already opened retain their broker-side stop-loss and take-profit orders." });
     }
     return json({ error: "Background service endpoint not found." }, 404);
