@@ -50,6 +50,7 @@ function renderBackgroundStatus(data){
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.instrument||'')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
+ (data.entryRetryAt?'New entries paused until '+new Date(data.entryRetryAt).toLocaleTimeString()+'. ':'')+
  (data.lastExecutionError?'Execution warning: '+data.lastExecutionError:'');
  const snap=data.lastSnapshot;if(snap){const when=new Date(snap.monitoredAt).toLocaleString();$('background-monitor-details').textContent='Last account snapshot: '+when+' · '+(snap.openPositions?.length??0)+' open Exness position(s).'+(data.lastMonitorError?' Latest monitor warning: '+data.lastMonitorError:'');}else{$('background-monitor-details').textContent=data.lastMonitorError?'Monitor warning: '+data.lastMonitorError:'No background account snapshot yet.';}
  const streak=Number(data.lossStreak||0);$('loss-lockout-status').textContent=(data.entryLocked?'ENTRY LOCKED · ':'Entries allowed · ')+streak+' consecutive confirmed losing close(s).'+(data.entryLockReason?' '+data.entryLockReason:'');$('reset-loss-lockout').disabled=!data.entryLocked;
