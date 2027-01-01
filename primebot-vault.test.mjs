@@ -145,7 +145,7 @@ test("background monitor snapshots Exness state and reschedules without placing 
     assert.equal(snapshot.accountState.equity, "51.00");
     assert.equal(snapshot.openPositions.length, 1);
     assert.ok(values.get("alarm") > Date.now());
-    assert.equal(calls, 4);
+    assert.equal(calls, 3, "cached Exness access point should avoid a repeated discovery request");
 
     const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
     assert.equal(status.monitorActive, true);
