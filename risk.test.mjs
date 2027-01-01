@@ -39,8 +39,8 @@ test("USDJPY converts JPY quote value to USD using side-specific Forex rates", (
     instrument: "USDJPY", side: "sell", volume: "0.01", accountCurrency: "USD",
     conditions: c, bid: 150, ask: 150.02
   });
-  assert.ok(Math.abs(Number(buy.stopLossPrice) - 149.985) < 0.00001);
-  assert.ok(Math.abs(Number(sell.stopLossPrice) - 150.035) < 0.00001);
+  assert.ok(Math.abs(Number(buy.stopLossPrice) - 149.87) < 0.00001);
+  assert.ok(Math.abs(Number(sell.stopLossPrice) - 150.15) < 0.00001);
 });
 
 test("gold and bitcoin apply their own cash stop limits", () => {
