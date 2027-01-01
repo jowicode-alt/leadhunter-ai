@@ -98,3 +98,59 @@ test("monitor stop cancels its alarm and never enables execution", async () => {
   assert.equal(values.get("bot-state"), "stopped");
   assert.equal(values.has("alarm"), false);
 });
+
+
+test("background monitor snapshots Exness state and reschedules without placing orders", async () => {
+  const values = new Map();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async url => {
+    calls += 1;
+    if (String(url).includes("/access-point")) {
+      return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    }
+    return Response.json({
+      account_state: { balance: "50.00", equity: "51.00", used_margin: "2.00" },
+      positions: [{
+        position_id: "9001", instrument: "EURUSD", direction: "buy",
+        volume: "0.01", open_price: "1.10000", stop_loss_price: "1.09000"
+      }]
+    });
+  };
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "monitor-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    const saved = await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(saved.status, 200);
+
+    const started = await vault.fetch(new Request("https://vault.internal/monitor/start", { method: "POST" }));
+    const startResult = await started.json();
+    assert.equal(startResult.started, true);
+    assert.equal(startResult.executionEnabled, false);
+    assert.equal(startResult.snapshot.openPositions[0].positionId, "9001");
+    assert.ok(values.get("alarm"));
+
+    await vault.alarm();
+    const snapshot = values.get("monitor-snapshot");
+    assert.equal(snapshot.accountState.equity, "51.00");
+    assert.equal(snapshot.openPositions.length, 1);
+    assert.ok(values.get("alarm") > Date.now());
+    assert.equal(calls, 4);
+
+    const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
+    assert.equal(status.monitorActive, true);
+    assert.equal(status.executionEnabled, false);
+    assert.equal(JSON.stringify(status).includes(credentials.privateKey), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
