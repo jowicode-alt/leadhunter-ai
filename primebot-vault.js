@@ -126,6 +126,7 @@ export class PrimeBotVault {
       const state = await this.ctx.storage.get("bot-state") || "stopped";
       return json({
         credentialsStored: Boolean(envelope),
+        accountId: envelope ? await this.ctx.storage.get("credential-account-id") || null : null,
         backgroundState: state,
         monitorActive: state === "monitoring",
         monitorIntervalMs: MONITOR_INTERVAL_MS,
@@ -155,6 +156,7 @@ export class PrimeBotVault {
         const envelope = await encryptCredentials({ accountId, apiKey, privateKey, discoveryHost }, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.put("credentials", envelope);
+        await this.ctx.storage.put("credential-account-id", accountId);
         await this.ctx.storage.put("bot-state", "stopped");
         await this.ctx.storage.delete("monitor-snapshot");
         await this.ctx.storage.delete("monitor-last-error");
@@ -166,6 +168,7 @@ export class PrimeBotVault {
     if (request.method === "DELETE" && url.pathname === "/credentials") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.delete("credentials");
+      await this.ctx.storage.delete("credential-account-id");
       await this.ctx.storage.delete("monitor-snapshot");
       await this.ctx.storage.delete("monitor-last-error");
       await this.ctx.storage.put("bot-state", "stopped");
