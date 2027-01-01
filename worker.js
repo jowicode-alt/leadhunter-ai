@@ -1,8 +1,13 @@
+
 import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExnessHost } from "./exness-api.js";
 import { analyzeCandles } from "./strategy.mjs";
+import { PrimeBotVault } from "./primebot-vault.js";
+
+export { PrimeBotVault };
 
 const PROJECT_ID = "leadhunter-ai-8ac33";
 const APP_ORIGIN = "https://leadhunter-ai-8ac33.web.app";
+
 const json = (data, status = 200, origin = APP_ORIGIN) => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -23,50 +28,107 @@ function allowedOrigin(request) {
 async function requireFirebaseUser(request, env) {
   const key = env.FIREBASE_WEB_API_KEY;
   if (!key) throw Object.assign(new Error("Backend setup incomplete: Firebase verification key is not configured."), { status: 503 });
+
   const auth = request.headers.get("Authorization") || "";
-  if (!auth.startsWith("Bearer ") || auth.length > 8192) throw Object.assign(new Error("Sign in to your PrimeBot account first."), { status: 401 });
+  if (!auth.startsWith("Bearer ") || auth.length > 8192) {
+    throw Object.assign(new Error("Sign in to your PrimeBot account first."), { status: 401 });
+  }
+
   const response = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(key), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ idToken: auth.slice(7) })
   });
-  if (!response.ok) throw Object.assign(new Error("Your sign-in session could not be verified. Sign in again."), { status: 401 });
+
+  if (!response.ok) {
+    throw Object.assign(new Error("Your sign-in session could not be verified. Sign in again."), { status: 401 });
+  }
+
   const result = await response.json();
   const user = result.users?.[0];
-  if (!user?.localId) throw Object.assign(new Error("Your sign-in session is invalid. Sign in again."), { status: 401 });
+
+  if (!user?.localId) {
+    throw Object.assign(new Error("Your sign-in session is invalid. Sign in again."), { status: 401 });
+  }
+
   return user.localId;
 }
 
 const accessPointCache = new Map();
+
 async function resolveAccessPoint(discoveryHost, accountId, apiKey, privateKey) {
- const cacheKey=discoveryHost+"|"+accountId+"|"+apiKey,cached=accessPointCache.get(cacheKey);
- if(cached&&cached.expiresAt>Date.now())return cached.host;
- const path="/v1/trading/access-point?account_id="+encodeURIComponent(accountId);
- const discovery=await exnessRead(discoveryHost,path,apiKey,privateKey);
- if(String(discovery.account_id)!==accountId||typeof discovery.access_point!=="string")throw new Error("Exness discovery did not return the requested account.");
- const host=trustedExnessHost(discovery.access_point);
- accessPointCache.set(cacheKey,{host,expiresAt:Date.now()+600000});
- if(accessPointCache.size>500)for(const [key,value] of accessPointCache)if(value.expiresAt<=Date.now())accessPointCache.delete(key);
- return host;
+  const cacheKey = discoveryHost + "|" + accountId + "|" + apiKey;
+  const cached = accessPointCache.get(cacheKey);
+
+  if (cached && cached.expiresAt > Date.now()) return cached.host;
+
+  const path = "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId);
+  const discovery = await exnessRead(discoveryHost, path, apiKey, privateKey);
+
+  if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") {
+    throw new Error("Exness discovery did not return the requested account.");
+  }
+
+  const host = trustedExnessHost(discovery.access_point);
+  accessPointCache.set(cacheKey, { host, expiresAt: Date.now() + 600000 });
+
+  if (accessPointCache.size > 500) {
+    for (const [key, value] of accessPointCache) {
+      if (value.expiresAt <= Date.now()) accessPointCache.delete(key);
+    }
+  }
+
+  return host;
 }
 
 async function exnessTradeRequest(host, method, path, apiKey, privateKey, body, idempotencyKey) {
   const headers = await signExnessRequest(method, path, apiKey, privateKey, body, idempotencyKey);
+
   const response = await fetch(host + path, {
-    method, headers, ...(body === null ? {} : { body: JSON.stringify(body) }),
-    redirect: "manual", signal: AbortSignal.timeout(12000)
+    method,
+    headers,
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(12000)
   });
-  if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected the trading request. No retry was made.");
+
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error("Exness redirected the trading request. No retry was made.");
+  }
+
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error_message || data.message || ("Exness trading request failed (HTTP " + response.status + ").")), { status: response.status === 429 ? 429 : 502, exness: data });
+
+  if (!response.ok) {
+    throw Object.assign(
+      new Error(data.error_message || data.message || ("Exness trading request failed (HTTP " + response.status + ").")),
+      { status: response.status === 429 ? 429 : 502, exness: data }
+    );
+  }
+
   return data;
 }
 
 async function exnessRead(host, path, apiKey, privateKey) {
   const headers = await signExnessGet(path, apiKey, privateKey);
-  const response = await fetch(host + path, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(12000) });
-  if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected the request. Check the API host shown in Key Management.");
-  if (!response.ok) throw Object.assign(new Error("Exness request failed (HTTP " + response.status + "). Check API permissions, account access or rate limits."), {status:response.status===429?429:502});
+
+  const response = await fetch(host + path, {
+    method: "GET",
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error("Exness redirected the request. Check the API host shown in Key Management.");
+  }
+
+  if (!response.ok) {
+    throw Object.assign(
+      new Error("Exness request failed (HTTP " + response.status + "). Check API permissions, account access or rate limits."),
+      { status: response.status === 429 ? 429 : 502 }
+    );
+  }
+
   return response.json();
 }
 
@@ -74,46 +136,86 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = allowedOrigin(request);
+
     if (request.method === "OPTIONS" && origin) {
-      return new Response(null, { status: 204, headers: {
-        "access-control-allow-origin": origin,
-        "access-control-allow-methods": "GET, POST, OPTIONS",
-        "access-control-allow-headers": "Authorization, Content-Type",
-        "access-control-max-age": "600",
-        "vary": "Origin"
-      }});
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-headers": "Authorization, Content-Type",
+          "access-control-max-age": "600",
+          "vary": "Origin"
+        }
+      });
     }
-    if (request.headers.has("Origin") && !origin) return json({ error: "Origin not allowed." }, 403, "null");
+
+    if (request.headers.has("Origin") && !origin) {
+      return json({ error: "Origin not allowed." }, 403, "null");
+    }
+
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ service: "Jowi PrimeBot API", status: "online", mode: "authenticated Exness connection with guarded live-order endpoints", exness: "connection endpoint ready" });
+      return json({
+        service: "Jowi PrimeBot API",
+        status: "online",
+        mode: "authenticated Exness connection with guarded live-order endpoints",
+        exness: "connection endpoint ready"
+      });
     }
+
     if (request.method === "GET" && url.pathname === "/api/status") {
-      return json({ backend: "online", firebaseAuth: "required for broker connection", exness: "authenticated connection; live trading endpoints require explicit confirmation", credentialStorage: "credentials supplied per signed request; not stored server-side", trading: "guarded endpoints available; background execution not configured" });
+      return json({
+        backend: "online",
+        firebaseAuth: "required for broker connection",
+        exness: "authenticated connection; live trading endpoints require explicit confirmation",
+        credentialStorage: "credentials supplied per signed request; not stored server-side",
+        trading: "guarded endpoints available; background execution not configured"
+      });
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/connect") {
       try {
         await requireFirebaseUser(request, env);
-        if (!request.headers.get("content-type")?.includes("application/json")) throw Object.assign(new Error("Send connection details as JSON."), { status: 415 });
+
+        if (!request.headers.get("content-type")?.includes("application/json")) {
+          throw Object.assign(new Error("Send connection details as JSON."), { status: 415 });
+        }
+
         const length = Number(request.headers.get("content-length") || 0);
-        if (length > 12000) throw Object.assign(new Error("Connection request is too large."), { status: 413 });
+        if (length > 12000) {
+          throw Object.assign(new Error("Connection request is too large."), { status: 413 });
+        }
+
         const input = await request.json();
         const apiKey = String(input.apiKey || "").trim();
         const privateKeyText = String(input.privateKey || "").trim();
         const accountId = String(input.accountId || "").trim();
-        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) throw Object.assign(new Error("Check the Exness API key identifier."), { status: 400 });
-        if (!/^\d{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
-        if (!privateKeyText || privateKeyText.length > 4096) throw Object.assign(new Error("Enter the Exness private signing key."), { status: 400 });
+
+        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) {
+          throw Object.assign(new Error("Check the Exness API key identifier."), { status: 400 });
+        }
+
+        if (!/^\d{1,20}$/.test(accountId)) {
+          throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
+        }
+
+        if (!privateKeyText || privateKeyText.length > 4096) {
+          throw Object.assign(new Error("Enter the Exness private signing key."), { status: 400 });
+        }
+
         const discoveryHost = trustedExnessHost(String(input.discoveryHost || ""));
         const privateKey = await importExnessPrivateKey(privateKeyText);
         const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId);
         const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
-        if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account. Check the account number and API permissions.");
+
+        if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") {
+          throw new Error("Exness discovery did not return the requested account. Check the account number and API permissions.");
+        }
+
         const accessHost = trustedExnessHost(discovery.access_point);
         const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
         const account = await exnessRead(accessHost, accountPath, apiKey, privateKey);
 
-        // Account configuration contains settings (including currency), while
-        // the trading snapshot contains the current monetary account_state.
         const snapshotPath = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot";
         const snapshot = await exnessRead(accessHost, snapshotPath, apiKey, privateKey);
         const state = snapshot.account_state || snapshot.payload?.account_state || {};
@@ -129,175 +231,428 @@ export default {
           ...(account.account_type !== undefined ? { account_type: account.account_type } : {}),
           ...(account.stream_id !== undefined ? { stream_id: account.stream_id } : {})
         };
-        return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Exness account verification succeeded. Live trading permission is checked when submitting an order; no orders were placed during connection." });
+
+        return json({
+          connected: true,
+          broker: "Exness",
+          accountId,
+          account: safeAccount,
+          message: "Exness account verification succeeded. Live trading permission is checked when submitting an order; no orders were placed during connection."
+        });
       } catch (error) {
-        return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
+        return json(
+          { error: error.message || "Exness connection failed." },
+          error.status || 502,
+          origin || APP_ORIGIN
+        );
       }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/trade/open") {
       try {
         await requireFirebaseUser(request, env);
         const input = await request.json();
+
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const instrument = String(input.instrument || "").trim().toUpperCase();
         const side = String(input.side || "").trim().toLowerCase();
         const volume = String(input.volume || "").trim();
-        const allowed = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid Exness trading credentials."), {status:400});
-        if (!allowed.has(instrument) || !["buy","sell"].includes(side) || volume !== "0.01") throw Object.assign(new Error("Live order rejected locally: only approved instruments, BUY/SELL, and 0.01 lot are currently allowed."), {status:400});
-        if (input.confirmLiveTrading !== true) throw Object.assign(new Error("Explicit live-trading confirmation is required."), {status:403});
+
+        const allowed = new Set([
+          "EURUSD", "GBPUSD", "USDJPY", "USDCHF",
+          "AUDUSD", "USDCAD", "NZDUSD", "XAUUSD", "BTCUSD"
+        ]);
+
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) {
+          throw Object.assign(new Error("Invalid Exness trading credentials."), { status: 400 });
+        }
+
+        if (!allowed.has(instrument) || !["buy", "sell"].includes(side) || volume !== "0.01") {
+          throw Object.assign(new Error("Live order rejected locally: only approved instruments, BUY/SELL, and 0.01 lot are currently allowed."), { status: 400 });
+        }
+
+        if (input.confirmLiveTrading !== true) {
+          throw Object.assign(new Error("Explicit live-trading confirmation is required."), { status: 403 });
+        }
+
         const privateKey = await importExnessPrivateKey(keyText);
-        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
+        const host = await resolveAccessPoint(
+          trustedExnessHost(String(input.discoveryHost || "")),
+          accountId,
+          apiKey,
+          privateKey
+        );
+
         const idempotencyKey = "primebot-" + crypto.randomUUID();
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions";
-        const ack = await exnessTradeRequest(host, "POST", path, apiKey, privateKey, {instrument, side, volume}, idempotencyKey);
-        return json({accepted:true, broker:"Exness", accountId, instrument, side, volume, operationId:ack.operation_id, clientRequestId:ack.client_request_id || idempotencyKey, status:ack.status || "accepted", message:"Exness accepted the live order request. This is not confirmation that the position has opened; check the operation result."});
-      } catch(error) { return json({error:error.message || "Could not submit the live Exness order.", ...(error.exness ? {exness:error.exness} : {})}, error.status || 502, origin || APP_ORIGIN); }
+
+        const ack = await exnessTradeRequest(
+          host, "POST", path, apiKey, privateKey,
+          { instrument, side, volume },
+          idempotencyKey
+        );
+
+        return json({
+          accepted: true,
+          broker: "Exness",
+          accountId,
+          instrument,
+          side,
+          volume,
+          operationId: ack.operation_id,
+          clientRequestId: ack.client_request_id || idempotencyKey,
+          status: ack.status || "accepted",
+          message: "Exness accepted the live order request. This is not confirmation that the position has opened; check the operation result."
+        });
+      } catch (error) {
+        return json({
+          error: error.message || "Could not submit the live Exness order.",
+          ...(error.exness ? { exness: error.exness } : {})
+        }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/trade/close") {
       try {
         await requireFirebaseUser(request, env);
         const input = await request.json();
+
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const positionId = String(input.positionId || "").trim();
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(positionId)) throw Object.assign(new Error("Invalid Exness account, credentials or position ID."), {status:400});
-        if (input.confirmLiveTrading !== true) throw Object.assign(new Error("Explicit live-trading confirmation is required."), {status:403});
+
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(positionId)) {
+          throw Object.assign(new Error("Invalid Exness account, credentials or position ID."), { status: 400 });
+        }
+
+        if (input.confirmLiveTrading !== true) {
+          throw Object.assign(new Error("Explicit live-trading confirmation is required."), { status: 403 });
+        }
+
         const privateKey = await importExnessPrivateKey(keyText);
-        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
+        const host = await resolveAccessPoint(
+          trustedExnessHost(String(input.discoveryHost || "")),
+          accountId,
+          apiKey,
+          privateKey
+        );
+
         const idempotencyKey = "primebot-close-" + crypto.randomUUID();
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions/" + encodeURIComponent(positionId);
         const ack = await exnessTradeRequest(host, "DELETE", path, apiKey, privateKey, null, idempotencyKey);
-        return json({accepted:true, accountId, positionId, operationId:ack.operation_id, clientRequestId:ack.client_request_id || idempotencyKey, status:ack.status || "accepted", message:"Exness accepted the close request. Verify the final operation status."});
-      } catch(error) { return json({error:error.message || "Could not submit the Exness close request.", ...(error.exness ? {exness:error.exness} : {})}, error.status || 502, origin || APP_ORIGIN); }
+
+        return json({
+          accepted: true,
+          accountId,
+          positionId,
+          operationId: ack.operation_id,
+          clientRequestId: ack.client_request_id || idempotencyKey,
+          status: ack.status || "accepted",
+          message: "Exness accepted the close request. Verify the final operation status."
+        });
+      } catch (error) {
+        return json({
+          error: error.message || "Could not submit the Exness close request.",
+          ...(error.exness ? { exness: error.exness } : {})
+        }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/trade/operation") {
       try {
         await requireFirebaseUser(request, env);
         const input = await request.json();
+
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const operationId = String(input.operationId || "").trim();
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(operationId)) throw Object.assign(new Error("Invalid Exness operation lookup details."), {status:400});
+
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(operationId)) {
+          throw Object.assign(new Error("Invalid Exness operation lookup details."), { status: 400 });
+        }
+
         const privateKey = await importExnessPrivateKey(keyText);
-        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
+        const host = await resolveAccessPoint(
+          trustedExnessHost(String(input.discoveryHost || "")),
+          accountId,
+          apiKey,
+          privateKey
+        );
+
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/operations/" + encodeURIComponent(operationId);
         const operation = await exnessRead(host, path, apiKey, privateKey);
-        return json({operation});
-      } catch(error) { return json({error:error.message || "Could not verify the Exness operation."}, error.status || 502, origin || APP_ORIGIN); }
+
+        return json({ operation });
+      } catch (error) {
+        return json({ error: error.message || "Could not verify the Exness operation." }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/ticks") {
       try {
         await requireFirebaseUser(request, env);
         const input = await request.json();
+
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const instrument = String(input.instrument || "").trim().toUpperCase();
-        const symbols = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) throw Object.assign(new Error("Invalid broker credentials or instrument."), {status:400});
+
+        const symbols = new Set([
+          "EURUSD", "GBPUSD", "USDJPY", "USDCHF",
+          "AUDUSD", "USDCAD", "NZDUSD", "XAUUSD", "BTCUSD"
+        ]);
+
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) {
+          throw Object.assign(new Error("Invalid broker credentials or instrument."), { status: 400 });
+        }
+
         const key = await importExnessPrivateKey(keyText);
-        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, key);
+        const host = await resolveAccessPoint(
+          trustedExnessHost(String(input.discoveryHost || "")),
+          accountId,
+          apiKey,
+          key
+        );
+
         const path = "/v1/server-events/accounts/" + encodeURIComponent(accountId) + "/ws/ticks";
         const headers = new Headers(await signExnessGet(path, apiKey, key));
         headers.set("Upgrade", "websocket");
         headers.set("User-Agent", "JowiPrimeBot/1.0");
-        const upstream = await fetch(host + path, {headers, redirect:"manual"});
-        if (!upstream.webSocket) throw Object.assign(new Error("Exness WebSocket handshake rejected (HTTP " + upstream.status + "). Verify Trading Read-only scope and account eligibility."), {status:upstream.status===429?429:502});
+
+        const upstream = await fetch(host + path, { headers, redirect: "manual" });
+
+        if (!upstream.webSocket) {
+          throw Object.assign(
+            new Error("Exness WebSocket handshake rejected (HTTP " + upstream.status + "). Verify Trading Read-only scope and account eligibility."),
+            { status: upstream.status === 429 ? 429 : 502 }
+          );
+        }
+
         const socket = upstream.webSocket;
-        if (!socket) throw Object.assign(new Error("Exness did not accept the tick connection (HTTP " + upstream.status + ")."), {status:502});
         socket.accept();
+
         const stream = new TransformStream();
         const writer = stream.writable.getWriter();
         const encoder = new TextEncoder();
+
         let closed = false;
         let pending = 0;
         let queue = Promise.resolve();
+
         const send = (event, data) => {
           if (closed) return;
-          if (++pending > 64) { finish(); return; }
-          queue = queue.then(() => writer.write(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"))).catch(finish).finally(() => pending--);
+          if (++pending > 64) {
+            finish();
+            return;
+          }
+
+          queue = queue
+            .then(() => writer.write(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n")))
+            .catch(finish)
+            .finally(() => pending--);
         };
+
         const finish = () => {
           if (closed) return;
           closed = true;
           clearTimeout(timeout);
-          try { socket.close(1000, "Stream ended"); } catch {}
+
+          try {
+            socket.close(1000, "Stream ended");
+          } catch {}
+
           queue.finally(() => writer.close().catch(() => {}));
         };
+
         const timeout = setTimeout(finish, 55000);
-        request.signal.addEventListener("abort", finish, {once:true});
-        socket.addEventListener("message", e => {
+        request.signal.addEventListener("abort", finish, { once: true });
+
+        socket.addEventListener("message", event => {
           try {
-            const m = JSON.parse(e.data);
-            if (m.event_type === "tick" || m.event_type === "ticks" || (m.instrument === instrument && m.bid !== undefined && m.ask !== undefined)) send("tick", m);
-            else if (m.error || m.status === "error") { send("stream-error", {message:"Exness rejected the tick subscription."}); finish(); }
-          } catch { send("stream-error", {message:"Invalid Exness stream message."}); finish(); }
+            const message = JSON.parse(event.data);
+
+            if (
+              message.event_type === "tick" ||
+              message.event_type === "ticks" ||
+              (message.instrument === instrument && message.bid !== undefined && message.ask !== undefined)
+            ) {
+              send("tick", message);
+            } else if (message.error || message.status === "error") {
+              send("stream-error", { message: "Exness rejected the tick subscription." });
+              finish();
+            }
+          } catch {
+            send("stream-error", { message: "Invalid Exness stream message." });
+            finish();
+          }
         });
+
         socket.addEventListener("close", finish);
         socket.addEventListener("error", finish);
-        socket.send(JSON.stringify({id:crypto.randomUUID(),subscribe:{event:"ticks",instruments:[instrument],"send-last-ticks-on-subscribe":true}}));
-        return new Response(stream.readable,{headers:{"content-type":"text/event-stream","cache-control":"no-store","access-control-allow-origin":origin||APP_ORIGIN,"vary":"Origin"}});
-      } catch(error) { return json({error:error.message||"Could not start tick stream."},error.status||502,origin||APP_ORIGIN); }
+
+        socket.send(JSON.stringify({
+          id: crypto.randomUUID(),
+          subscribe: {
+            event: "ticks",
+            instruments: [instrument],
+            "send-last-ticks-on-subscribe": true
+          }
+        }));
+
+        return new Response(stream.readable, {
+          headers: {
+            "content-type": "text/event-stream",
+            "cache-control": "no-store",
+            "access-control-allow-origin": origin || APP_ORIGIN,
+            "vary": "Origin"
+          }
+        });
+      } catch (error) {
+        return json({ error: error.message || "Could not start tick stream." }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/positions") {
       try {
         await requireFirebaseUser(request, env);
         const input = await request.json();
+
         const accountId = String(input.accountId || "").trim();
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid broker credentials."), {status:400});
+
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) {
+          throw Object.assign(new Error("Invalid broker credentials."), { status: 400 });
+        }
+
         const key = await importExnessPrivateKey(keyText);
-        const accessHost = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, key);
-        const snapshot = await exnessRead(accessHost, "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
-        const positions = snapshot.positions ?? snapshot.payload?.positions ?? snapshot.open_positions ?? snapshot.payload?.open_positions;
-        if (!Array.isArray(positions)) throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
-        return json({positions:positions.map(p=>({positionId:p.position_id??p.positionId??p.id??null,symbol:p.symbol??p.instrument??'—',volume:p.volume??'—',side:p.direction??p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
-      } catch(error) { return json({error:error.message||"Could not read open positions."},error.status||502,origin||APP_ORIGIN); }
+        const accessHost = await resolveAccessPoint(
+          trustedExnessHost(String(input.discoveryHost || "")),
+          accountId,
+          apiKey,
+          key
+        );
+
+        const snapshot = await exnessRead(
+          accessHost,
+          "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot",
+          apiKey,
+          key
+        );
+
+        const positions = snapshot.positions ??
+          snapshot.payload?.positions ??
+          snapshot.open_positions ??
+          snapshot.payload?.open_positions;
+
+        if (!Array.isArray(positions)) {
+          throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
+        }
+
+        return json({
+          positions: positions.map(position => ({
+            positionId: position.position_id ?? position.positionId ?? position.id ?? null,
+            symbol: position.symbol ?? position.instrument ?? "—",
+            volume: position.volume ?? "—",
+            side: position.direction ?? position.side ?? position.type ?? "—",
+            entry: position.open_price ?? position.openPrice ?? position.price_open ?? "—",
+            profit: position.profit ?? position.floating_profit ?? position.unrealized_pnl ?? "—"
+          }))
+        });
+      } catch (error) {
+        return json({ error: error.message || "Could not read open positions." }, error.status || 502, origin || APP_ORIGIN);
+      }
     }
+
     if (request.method === "POST" && url.pathname === "/api/exness/analyze") {
       try {
         await requireFirebaseUser(request, env);
-        if (!request.headers.get("content-type")?.includes("application/json")) throw Object.assign(new Error("Send analysis details as JSON."), { status: 415 });
+
+        if (!request.headers.get("content-type")?.includes("application/json")) {
+          throw Object.assign(new Error("Send analysis details as JSON."), { status: 415 });
+        }
+
         const length = Number(request.headers.get("content-length") || 0);
-        if (length > 12000) throw Object.assign(new Error("Analysis request is too large."), { status: 413 });
+        if (length > 12000) {
+          throw Object.assign(new Error("Analysis request is too large."), { status: 413 });
+        }
+
         const input = await request.json();
         const apiKey = String(input.apiKey || "").trim();
         const privateKeyText = String(input.privateKey || "").trim();
         const accountId = String(input.accountId || "").trim();
         const instrument = String(input.instrument || "").trim().toUpperCase();
         const timeframe = String(input.timeframe || "").trim().toUpperCase();
-        const durations = { S1:1, S5:5, S15:15, M1:60, M3:180, M5:300, M10:600, M15:900, M30:1800, H1:3600, H2:7200, H4:14400, D1:86400, W1:604800, MN:2592000 };
-        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) throw Object.assign(new Error("Enter the Exness API key identifier."), { status: 400 });
-        if (!/^[0-9]{1,20}$/.test(accountId)) throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
-        if (!privateKeyText || privateKeyText.length > 4096) throw Object.assign(new Error("Re-enter your Exness private signing key for this analysis."), { status: 400 });
-        if (!/^[A-Z0-9._-]{1,11}$/.test(instrument)) throw Object.assign(new Error("Enter a valid Exness instrument symbol, such as EURUSD."), { status: 400 });
-        if (!Object.hasOwn(durations, timeframe)) throw Object.assign(new Error("Choose a supported timeframe."), { status: 400 });
+
+        const durations = {
+          S1: 1, S5: 5, S15: 15, M1: 60, M3: 180,
+          M5: 300, M10: 600, M15: 900, M30: 1800,
+          H1: 3600, H2: 7200, H4: 14400, D1: 86400,
+          W1: 604800, MN: 2592000
+        };
+
+        if (!/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey)) {
+          throw Object.assign(new Error("Enter the Exness API key identifier."), { status: 400 });
+        }
+
+        if (!/^[0-9]{1,20}$/.test(accountId)) {
+          throw Object.assign(new Error("Enter a valid Exness trading account number."), { status: 400 });
+        }
+
+        if (!privateKeyText || privateKeyText.length > 4096) {
+          throw Object.assign(new Error("Re-enter your Exness private signing key for this analysis."), { status: 400 });
+        }
+
+        if (!/^[A-Z0-9._-]{1,11}$/.test(instrument)) {
+          throw Object.assign(new Error("Enter a valid Exness instrument symbol, such as EURUSD."), { status: 400 });
+        }
+
+        if (!Object.hasOwn(durations, timeframe)) {
+          throw Object.assign(new Error("Choose a supported timeframe."), { status: 400 });
+        }
+
         const discoveryHost = trustedExnessHost(String(input.discoveryHost || ""));
         const privateKey = await importExnessPrivateKey(privateKeyText);
         const accessHost = await resolveAccessPoint(discoveryHost, accountId, apiKey, privateKey);
+
         const from = new Date().toISOString();
         const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles"
           + "?instrument=" + encodeURIComponent(instrument)
           + "&timeframe=" + encodeURIComponent(timeframe)
           + "&price_type=bid&from=" + encodeURIComponent(from) + "&count=-100";
+
         const data = await exnessRead(accessHost, candlesPath, apiKey, privateKey);
         const analysis = analyzeCandles(data.candles ?? data.payload?.candles, timeframe);
+
         analysis.analyzedAt = new Date().toISOString();
         analysis.instrument = instrument;
-        return json({ success: true, broker: "Exness", accountId, analysis, message: "Market analysis completed. No orders were placed." });
+
+        return json({
+          success: true,
+          broker: "Exness",
+          accountId,
+          analysis,
+          message: "Market analysis completed. No orders were placed."
+        });
       } catch (error) {
         return json({ error: error.message || "Market analysis failed." }, error.status || 502, origin || APP_ORIGIN);
       }
     }
-    if (url.pathname.startsWith("/api/")) return json({ error: "API endpoint not found." }, 404);
+
+    if (url.pathname.startsWith("/api/")) {
+      return json({ error: "API endpoint not found." }, 404);
+    }
+
     return new Response("Jowi PrimeBot API is online. See /health.", {
-      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store"
+      }
     });
   }
 };
