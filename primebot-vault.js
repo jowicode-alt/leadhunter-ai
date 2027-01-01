@@ -273,22 +273,61 @@ export class PrimeBotVault {
         const accountCurrency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
         if (!/^[A-Z]{3}$/.test(accountCurrency)) throw new Error("Exness account currency could not be verified.");
 
+        const limitsPath = "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) + "/limits";
+        const limitsResponse = await readExness(accessHost, limitsPath, credentials.apiKey, privateKey);
+        const methods = limitsResponse.limits?.rest?.methods;
+        const dealHistoryMethod = Array.isArray(methods)
+          ? methods.find(method => method.api_operation_id === "getDealsHistory")
+          : null;
+        const historyLimits = dealHistoryMethod?.limits;
+        const historyAgeDays = Number(historyLimits?.history_age_days);
+        const historyRangeDays = Number(historyLimits?.history_range_days);
+        if (!Number.isFinite(historyAgeDays) || historyAgeDays <= 0 ||
+            !Number.isFinite(historyRangeDays) || historyRangeDays <= 0) {
+          throw new Error("Exness did not return the account's deal-history age and range limits. No reconciliation was performed.");
+        }
+
+        const requestedFrom = Date.parse(input.from);
+        const now = Date.now();
+        const requestedTo = input.to ? Date.parse(input.to) : now;
+        const oldestAllowed = now - historyAgeDays * 86400000;
+        if (requestedFrom < oldestAllowed) {
+          const earliest = new Date(oldestAllowed).toISOString();
+          throw new Error("The selected start date is older than this Exness account's history limit (" +
+            historyAgeDays + " days). Start at or after " + earliest + " UTC. Older trades cannot be fetched through this API.");
+        }
+        if (requestedTo > now || requestedFrom >= now) {
+          throw new Error("The history end must not be in the future, and the start must be earlier than the current time.");
+        }
+        if (requestedTo <= requestedFrom) {
+          throw new Error("The history end must be later than the start.");
+        }
+
         const allDeals = [];
-        let cursor = null;
         let pages = 0;
-        let hasMore = true;
-        while (hasMore) {
-          if (++pages > 30) throw new Error("Deal history exceeds the safe pagination limit. Narrow the date range and retry.");
-          const query = new URLSearchParams(cursor ? { cursor, limit: "200" } : {
-            from: input.from, ...(input.to ? { to: input.to } : {}), limit: "200"
-          });
-          const path = "/v1/history/accounts/" + encodeURIComponent(credentials.accountId) + "/deals?" + query.toString();
-          const page = await readExness(accessHost, path, credentials.apiKey, privateKey);
-          if (!Array.isArray(page.items)) throw new Error("Exness returned an invalid deal-history page.");
-          allDeals.push(...page.items);
-          hasMore = page.has_more === true;
-          cursor = page.next_cursor || null;
-          if (hasMore && !cursor) throw new Error("Exness indicated more deal history but supplied no pagination cursor.");
+        const maxPages = 500;
+        const maxWindowMs = historyRangeDays * 86400000;
+        let windowFrom = requestedFrom;
+        while (windowFrom < requestedTo) {
+          const windowTo = Math.min(windowFrom + maxWindowMs, requestedTo);
+          let cursor = null;
+          let hasMore = true;
+          while (hasMore) {
+            if (++pages > maxPages) {
+              throw new Error("Deal history exceeded the safe 500-page reconciliation limit. Narrow the date range and retry; no lockout decision was changed.");
+            }
+            const query = new URLSearchParams(cursor
+              ? { cursor, limit: "200" }
+              : { from: new Date(windowFrom).toISOString(), to: new Date(windowTo).toISOString(), limit: "200" });
+            const path = "/v1/history/accounts/" + encodeURIComponent(credentials.accountId) + "/deals?" + query.toString();
+            const page = await readExness(accessHost, path, credentials.apiKey, privateKey);
+            if (!Array.isArray(page.items)) throw new Error("Exness returned an invalid deal-history page.");
+            allDeals.push(...page.items);
+            hasMore = page.has_more === true;
+            cursor = page.next_cursor || null;
+            if (hasMore && !cursor) throw new Error("Exness indicated more deal history but supplied no pagination cursor.");
+          }
+          windowFrom = windowTo;
         }
 
         const result = reconcileClosedPositions(allDeals, { accountCurrency, historyComplete: true });
