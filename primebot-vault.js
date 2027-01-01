@@ -230,7 +230,12 @@ export class PrimeBotVault {
     host = trustedExnessHost(host);
     const basePath = "/v1/trading/accounts/" + encodeURIComponent(accountId);
     const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
-    const account = await readExness(host, accountPath, credentials.apiKey, privateKey);
+    const accountCache = await this.ctx.storage.get("engine-account-cache");
+    let account = accountCache?.expiresAt > Date.now() ? accountCache.value : null;
+    if (!account) {
+      account = await readExness(host, accountPath, credentials.apiKey, privateKey);
+      await this.ctx.storage.put("engine-account-cache", { value: account, expiresAt: Date.now() + 60_000 });
+    }
     const accountCurrency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
     if (accountCurrency !== "USD") throw new Error("Automated cash-risk execution requires a USD-denominated Exness account.");
     const snapshotRaw = await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey);
@@ -474,6 +479,8 @@ export class PrimeBotVault {
         await this.ctx.storage.delete("engine-started-at");
         await this.ctx.storage.delete("engine-last-cycle");
         await this.ctx.storage.delete("engine-last-error");
+        await this.ctx.storage.delete("engine-account-cache");
+        await this.ctx.storage.delete("engine-conditions-cache");
         return json({ stored: true, encrypted: true, executionEnabled: false });
       } catch {
         return json({ error: "Could not encrypt and store the Exness credentials." }, 503);
@@ -494,6 +501,8 @@ export class PrimeBotVault {
       await this.ctx.storage.delete("engine-started-at");
       await this.ctx.storage.delete("engine-last-cycle");
       await this.ctx.storage.delete("engine-last-error");
+      await this.ctx.storage.delete("engine-account-cache");
+      await this.ctx.storage.delete("engine-conditions-cache");
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
