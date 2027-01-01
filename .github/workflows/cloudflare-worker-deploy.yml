@@ -32,10 +32,15 @@ jobs:
             echo "PRIMEBOT_ENCRYPTION_KEY GitHub secret is missing."
             exit 1
           fi
-          printf '%s' "$PRIMEBOT_ENCRYPTION_KEY" | wrangler versions secret put PRIMEBOT_ENCRYPTION_KEY
+          printf '%s' "$PRIMEBOT_ENCRYPTION_KEY" | wrangler secret put PRIMEBOT_ENCRYPTION_KEY --config ./wrangler.toml
+
+      - name: Verify Durable Object binding is included
+        run: |
+          wrangler deploy --dry-run --outdir /tmp/primebot-worker-dry-run --config ./wrangler.toml 2>&1 | tee /tmp/primebot-worker-dry-run.log
+          grep -q 'PRIMEBOT_VAULT' /tmp/primebot-worker-dry-run.log || { echo 'PRIMEBOT_VAULT binding missing from deployment'; exit 1; }
 
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+          command: deploy --config ./wrangler.toml
