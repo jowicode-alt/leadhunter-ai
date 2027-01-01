@@ -90,7 +90,7 @@ export async function signExnessGet(path, apiKey, privateKey) {
   const raw = encoder.encode(JSON.stringify(payload));
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, raw));
   return {
-    "User-Agent": "JowiPrimeBot/0.3",
+    "User-Agent": "JowiPrimeBot/1.0",
     "EXN-API-KEY": apiKey,
     "EXN-IDEMPOTENCY-KEY": "",
     "EXN-TIMESTAMP": String(timestamp),
