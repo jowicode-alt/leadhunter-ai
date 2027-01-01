@@ -331,3 +331,126 @@ test("persistent loss lockout denies entries and requires explicit reset confirm
   const allowed = await (await vault.fetch(new Request("https://vault.internal/entry-permission"))).json();
   assert.equal(allowed.allowed, true);
 });
+
+
+test("live start requires explicit confirmation and an approved instrument", async () => {
+  const values = new Map();
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (String(url).includes("/access-point")) return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    if (String(url).includes("/snapshot")) return Response.json({ account_state: { balance: "50", equity: "50" }, positions: [] });
+    if (String(url).includes("/configuration/accounts/123456/account")) return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
+    if (String(url).includes("/instruments/EURUSD/conditions")) return Response.json({
+      trade_mode: "full", order_types: ["market"], volume_min: "0.01", volume_max: "100", volume_step: "0.01",
+      contract_size: "100000", point_digits: 5, base_currency: "EUR", quote_currency: "USD", calc_mode: "forex"
+    });
+    throw new Error("Unexpected mocked Exness request: " + String(url));
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "live-start-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    const denied = await vault.fetch(new Request("https://vault.internal/start", {
+      method: "POST", body: JSON.stringify({ instrument: "EURUSD" }), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(denied.status, 403);
+    const invalid = await vault.fetch(new Request("https://vault.internal/start", {
+      method: "POST", body: JSON.stringify({ instrument: "UNKNOWN", confirmLiveTrading: true }), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(invalid.status, 400);
+    const started = await vault.fetch(new Request("https://vault.internal/start", {
+      method: "POST", body: JSON.stringify({ instrument: "EURUSD", confirmLiveTrading: true }), headers: { "content-type": "application/json" }
+    }));
+    const result = await started.json();
+    assert.equal(result.started, true);
+    assert.equal(result.executionEnabled, true);
+    assert.equal(result.instrument, "EURUSD");
+    assert.equal(values.get("bot-state"), "trading");
+    assert.ok(values.get("alarm"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("background execution opens five FX positions only after Exness confirms each protected order", async () => {
+  const values = new Map();
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  const originalFetch = globalThis.fetch;
+  const positions = [];
+  const submitted = [];
+  let operationId = 0;
+  const now = Date.now();
+  const candles = Array.from({ length: 100 }, (_, i) => {
+    const close = 1.1 + i * 0.00002 + 0.001 * Math.sin(i / 3);
+    return {
+      time: new Date(now - (100 - i) * 300000).toISOString(),
+      bid: { open: close, high: close + 0.0001, low: close - 0.0001, close }
+    };
+  });
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = init.method || "GET";
+    if (url.includes("/access-point")) return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    if (url.includes("/configuration/accounts/123456/account")) return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
+    if (url.includes("/instruments/EURUSD/conditions")) return Response.json({
+      trade_mode: "full", order_types: ["market"], volume_min: "0.01", volume_max: "100", volume_step: "0.01",
+      contract_size: "100000", point_digits: 5, base_currency: "EUR", quote_currency: "USD", calc_mode: "forex"
+    });
+    if (url.includes("/snapshot")) return Response.json({ account_state: { balance: "50", equity: "50", used_margin: "0" }, positions: [...positions] });
+    if (url.includes("/candles") && url.includes("price_type=both")) return Response.json({
+      candles: [{ time: new Date(Date.now()).toISOString(), bid: { close: 1.1 }, ask: { close: 1.1002 } }]
+    });
+    if (url.includes("/candles")) return Response.json({ candles });
+    if (url.endsWith("/positions") && method === "POST") {
+      const body = JSON.parse(init.body);
+      submitted.push(body);
+      const id = String(9000 + ++operationId);
+      positions.push({
+        position_id: id, instrument: body.instrument, direction: body.side, volume: body.volume,
+        open_price: body.side === "buy" ? "1.1002" : "1.1000",
+        stop_loss_price: body.stop_loss_price, take_profit_price: body.take_profit_price,
+        profit: "0", commission: "0", swap: "0"
+      });
+      return Response.json({ operation_id: String(operationId), client_request_id: "primebot-test-" + operationId, status: "accepted" });
+    }
+    if (url.includes("/operations/")) return Response.json({ status: "confirmed" });
+    throw new Error("Unexpected mocked Exness request: " + method + " " + url);
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "live-engine-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    const started = await vault.fetch(new Request("https://vault.internal/start", {
+      method: "POST", body: JSON.stringify({ instrument: "EURUSD", confirmLiveTrading: true }), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(started.status, 200);
+    await vault.alarm();
+    assert.equal(submitted.length, 5);
+    assert.ok(submitted.every(order => order.volume === "0.01" && order.stop_loss_price && order.take_profit_price));
+    assert.equal((await vault.fetch(new Request("https://vault.internal/status"))).status, 200);
+    const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
+    assert.equal(status.executionEnabled, true);
+    assert.equal(status.managedPositionIds.length, 5);
+    assert.equal(status.pendingOperation, false);
+    assert.equal(values.get("bot-state"), "trading");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
