@@ -79,3 +79,72 @@ export function calculateStopLossPrice({ instrument, side, volume, accountCurren
     profitRate: Number(profitRate.toFixed(10))
   };
 }
+
+
+const PROFIT_USD = Object.freeze({
+  EURUSD: 0.10, GBPUSD: 0.10, USDJPY: 0.10, USDCHF: 0.10,
+  AUDUSD: 0.10, USDCAD: 0.10, NZDUSD: 0.10,
+  XAUUSD: 1, BTCUSD: 0.20
+});
+
+export function configuredProfitUsd(instrument) {
+  return PROFIT_USD[instrument] ?? null;
+}
+
+export function calculateTakeProfitPrice({ instrument, side, volume, accountCurrency, conditions, bid, ask }) {
+  const targetUsd = configuredProfitUsd(instrument);
+  if (targetUsd === null) throw new Error("No approved cash take-profit amount is configured for " + instrument + ".");
+  if (!["buy", "sell"].includes(side)) throw new Error("A BUY or SELL direction is required for take-profit calculation.");
+  if (String(accountCurrency || "").toUpperCase() !== "USD") {
+    throw new Error("Automatic cash-profit targets currently require a USD-denominated Exness account. No order was submitted.");
+  }
+
+  const lots = positive(volume);
+  const contractSize = positive(conditions?.contract_size);
+  const digits = Number(conditions?.point_digits);
+  const bidPrice = positive(bid);
+  const askPrice = positive(ask);
+  if (!lots || !contractSize || !Number.isInteger(digits) || digits < 0 || digits > 10 ||
+      !bidPrice || !askPrice || askPrice < bidPrice) {
+    throw new Error("Exness did not provide valid volume, contract size, price precision or current bid/ask data. No order was submitted.");
+  }
+
+  const base = String(conditions.base_currency || "").toUpperCase();
+  const quote = String(conditions.quote_currency || "").toUpperCase();
+  let profitRate = 1;
+  if (quote !== "USD") {
+    if (base !== "USD" || !["JPY", "CHF", "CAD"].includes(quote)) {
+      throw new Error("A verified live quote-to-USD conversion is unavailable for " + instrument + ". No order was submitted.");
+    }
+    const mode = String(conditions.calc_mode || "").toLowerCase();
+    // Forex conversion follows position side; a profitable CFD converts by selling quote currency.
+    const conversionDirection = mode === "forex" || mode === "forex_no_leverage" ? side : "sell";
+    profitRate = conversionDirection === "buy" ? 1 / bidPrice : 1 / askPrice;
+  }
+
+  const cashPerPriceUnit = lots * contractSize * profitRate;
+  if (!Number.isFinite(cashPerPriceUnit) || cashPerPriceUnit <= 0) {
+    throw new Error("Could not calculate the instrument's cash value. No order was submitted.");
+  }
+  const distance = targetUsd / cashPerPriceUnit;
+  const rawTarget = side === "buy" ? askPrice + distance : bidPrice - distance;
+  const scale = 10 ** digits;
+  // Round toward entry so the broker target never claims more than the configured cash target.
+  const units = side === "buy"
+    ? Math.floor(rawTarget * scale + 1e-9)
+    : Math.ceil(rawTarget * scale - 1e-9);
+  const takeProfitPrice = (units / scale).toFixed(digits);
+  const target = Number(takeProfitPrice);
+  if (!Number.isFinite(target) || target <= 0 ||
+      (side === "buy" && target <= askPrice) ||
+      (side === "sell" && target >= bidPrice)) {
+    throw new Error("The calculated take-profit is not beyond the current entry-side quote. No order was submitted.");
+  }
+  return {
+    takeProfitPrice,
+    targetUsd,
+    accountCurrency: "USD",
+    priceDistance: Number(distance.toFixed(digits + 4)),
+    profitRate: Number(profitRate.toFixed(10))
+  };
+}
