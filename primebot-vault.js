@@ -1,4 +1,5 @@
 import { importExnessPrivateKey, signExnessGet, trustedExnessHost } from "./exness-api.js";
+import { reconcileClosedPositions } from "./deal-history.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -181,6 +182,9 @@ export class PrimeBotVault {
         monitorIntervalMs: MONITOR_INTERVAL_MS,
         lastSnapshot: await this.ctx.storage.get("monitor-snapshot") || null,
         lastMonitorError: await this.ctx.storage.get("monitor-last-error") || null,
+        lossStreak: await this.ctx.storage.get("loss-streak") || 0,
+        entryLocked: (await this.ctx.storage.get("entry-lock")) === true,
+        entryLockReason: await this.ctx.storage.get("entry-lock-reason") || null,
         executionEnabled: false,
         engine: "read-only-background-monitor"
       });
@@ -223,6 +227,101 @@ export class PrimeBotVault {
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
+    if (request.method === "GET" && url.pathname === "/entry-permission") {
+      const locked = (await this.ctx.storage.get("entry-lock")) === true;
+      return json({
+        allowed: !locked,
+        locked,
+        lossStreak: await this.ctx.storage.get("loss-streak") || 0,
+        reason: await this.ctx.storage.get("entry-lock-reason") || null
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/loss-streak/reset") {
+      let input;
+      try { input = await request.json(); } catch { return json({ error: "Confirmation payload is required." }, 400); }
+      if (input.confirmReset !== true) return json({ error: "Explicit confirmation is required to reset the loss lockout." }, 403);
+      await this.ctx.storage.put("loss-streak", 0);
+      await this.ctx.storage.put("entry-lock", false);
+      await this.ctx.storage.delete("entry-lock-reason");
+      await this.ctx.storage.put("loss-streak-reset-at", new Date().toISOString());
+      return json({ reset: true, lossStreak: 0, entryLocked: false });
+    }
+
+    if (request.method === "POST" && url.pathname === "/loss-streak/reconcile") {
+      const envelope = await this.ctx.storage.get("credentials");
+      if (!envelope) return json({ error: "Save encrypted Exness credentials before reconciling closed trades." }, 409);
+      if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ error: "Secure background storage is not configured." }, 503);
+      try {
+        const input = await request.json();
+        const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value)) && /^\\d{4}-\\d{2}-\\d{2}T/.test(value);
+        if (!validDate(input.from) || (input.to && !validDate(input.to)) ||
+            (input.to && Date.parse(input.to) <= Date.parse(input.from))) {
+          return json({ error: "Provide a valid UTC from date and optional later to date covering the complete trade history." }, 400);
+        }
+        const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
+        const privateKey = await importExnessPrivateKey(credentials.privateKey);
+        const discoveryHost = trustedExnessHost(credentials.discoveryHost);
+        const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(credentials.accountId);
+        const discovery = await readExness(discoveryHost, discoveryPath, credentials.apiKey, privateKey);
+        if (String(discovery.account_id) !== credentials.accountId || typeof discovery.access_point !== "string") {
+          throw new Error("Exness discovery did not return the stored trading account.");
+        }
+        const accessHost = trustedExnessHost(discovery.access_point);
+        const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) + "/account";
+        const account = await readExness(accessHost, accountPath, credentials.apiKey, privateKey);
+        const accountCurrency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
+        if (!/^[A-Z]{3}$/.test(accountCurrency)) throw new Error("Exness account currency could not be verified.");
+
+        const allDeals = [];
+        let cursor = null;
+        let pages = 0;
+        let hasMore = true;
+        while (hasMore) {
+          if (++pages > 30) throw new Error("Deal history exceeds the safe pagination limit. Narrow the date range and retry.");
+          const query = new URLSearchParams(cursor ? { cursor, limit: "200" } : {
+            from: input.from, ...(input.to ? { to: input.to } : {}), limit: "200"
+          });
+          const path = "/v1/history/accounts/" + encodeURIComponent(credentials.accountId) + "/deals?" + query.toString();
+          const page = await readExness(accessHost, path, credentials.apiKey, privateKey);
+          if (!Array.isArray(page.items)) throw new Error("Exness returned an invalid deal-history page.");
+          allDeals.push(...page.items);
+          hasMore = page.has_more === true;
+          cursor = page.next_cursor || null;
+          if (hasMore && !cursor) throw new Error("Exness indicated more deal history but supplied no pagination cursor.");
+        }
+
+        const result = reconcileClosedPositions(allDeals, { accountCurrency, historyComplete: true });
+        const processedIds = [...new Set(allDeals.map(item => String((item?.deal || item)?.deal_id || "")).filter(Boolean))];
+        await this.ctx.storage.put("processed-deal-ids", processedIds.slice(-10000));
+        await this.ctx.storage.put("loss-streak-last-reconcile", {
+          reconciledAt: new Date().toISOString(), from: input.from, to: input.to || null,
+          pages, dealCount: allDeals.length, accountCurrency,
+          complete: result.complete, consecutiveLosses: result.consecutiveLosses,
+          unresolved: result.unresolved
+        });
+        if (!result.complete) {
+          return json({ reconciled: false, entryLocked: (await this.ctx.storage.get("entry-lock")) === true,
+            error: "History contains unresolved position records; no new lockout decision was made.",
+            reconciliation: result });
+        }
+        await this.ctx.storage.put("loss-streak", result.consecutiveLosses);
+        if (result.lockoutRequired) {
+          await this.ctx.storage.put("entry-lock", true);
+          await this.ctx.storage.put("entry-lock-reason", "Three or more consecutive fully closed losing positions confirmed by Exness deal history.");
+          await this.ctx.storage.put("entry-lock-at", new Date().toISOString());
+        }
+        return json({
+          reconciled: true, entryLocked: (await this.ctx.storage.get("entry-lock")) === true,
+          lossStreak: result.consecutiveLosses, lockoutRequired: result.lockoutRequired,
+          positions: result.positions, unresolved: result.unresolved,
+          dealCount: allDeals.length, pages
+        });
+      } catch (error) {
+        return json({ error: error.message || "Could not reconcile Exness deal history." }, 502);
+      }
+    }
+
     if (request.method === "POST" && url.pathname === "/history/deals") {
       const envelope = await this.ctx.storage.get("credentials");
       if (!envelope) return json({ error: "Save encrypted Exness credentials before requesting deal history." }, 409);
