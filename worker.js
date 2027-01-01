@@ -129,7 +129,7 @@ export default {
           ...(account.account_type !== undefined ? { account_type: account.account_type } : {}),
           ...(account.stream_id !== undefined ? { stream_id: account.stream_id } : {})
         };
-        return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Read-only Exness account verification succeeded. No orders were placed." });
+        return json({ connected: true, broker: "Exness", accountId, account: safeAccount, message: "Exness account verification succeeded. Live trading permission is checked when submitting an order; no orders were placed during connection." });
       } catch (error) {
         return json({ error: error.message || "Exness connection failed." }, error.status || 502, origin || APP_ORIGIN);
       }
@@ -257,7 +257,7 @@ export default {
         const snapshot = await exnessRead(accessHost, "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
         const positions = snapshot.positions ?? snapshot.payload?.positions ?? snapshot.open_positions ?? snapshot.payload?.open_positions;
         if (!Array.isArray(positions)) throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
-        return json({positions:positions.map(p=>({symbol:p.symbol??p.instrument??'—',volume:p.volume??'—',side:p.direction??p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
+        return json({positions:positions.map(p=>({positionId:p.position_id??p.positionId??p.id??null,symbol:p.symbol??p.instrument??'—',volume:p.volume??'—',side:p.direction??p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
       } catch(error) { return json({error:error.message||"Could not read open positions."},error.status||502,origin||APP_ORIGIN); }
     }
     if (request.method === "POST" && url.pathname === "/api/exness/analyze") {
