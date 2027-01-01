@@ -39,7 +39,7 @@ test("deduplicates deal ids and counts newest consecutive losses only", () => {
     event(6, 12, "close", "2027-01-01T10:05:00Z", { volume: "0.01", profit: { amount: "-0.10", currency: "USD" } }),
     event(7, 13, "open", "2027-01-01T10:06:00Z", { volume: "0.01" }),
     event(8, 13, "close", "2027-01-01T10:07:00Z", { volume: "0.01", profit: { amount: "0.00", currency: "USD" } }),
-    event(8, 13, "close", "2027-01-01T10:07:00Z", { volume: "0.01", profit: { amount: "0.00", currency: "USD" }),
+    event(8, 13, "close", "2027-01-01T10:07:00Z", { volume: "0.01", profit: { amount: "0.00", currency: "USD" } }),
   ];
   const result = reconcileClosedPositions(rows, { accountCurrency: "USD", historyComplete: true });
   assert.equal(result.complete, true);
