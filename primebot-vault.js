@@ -1,3 +1,5 @@
+import { importExnessPrivateKey, signExnessGet, trustedExnessHost } from "./exness-api.js";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const MONITOR_INTERVAL_MS = 60_000;
