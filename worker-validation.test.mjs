@@ -107,3 +107,84 @@ test("live market entry sends the calculated cash-risk stop with the Exness orde
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("close request is reported closed only after confirmed operation and fresh snapshot", async () => {
+  const originalFetch = globalThis.fetch;
+  let closeRequests = 0;
+  let snapshots = 0;
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes("identitytoolkit.googleapis.com")) {
+      return Response.json({ users: [{ localId: "test-user" }] });
+    }
+    if (url.includes("/v1/trading/access-point")) {
+      return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    }
+    if (url.endsWith("/v1/trading/accounts/123456/snapshot")) {
+      snapshots += 1;
+      return Response.json({ positions: snapshots === 1 ? [{ position_id: "9001" }] : [] });
+    }
+    if (url.endsWith("/v1/trading/accounts/123456/positions/9001") && options.method === "DELETE") {
+      closeRequests += 1;
+      assert.equal(options.headers["EXN-IDEMPOTENCY-KEY"], "close-test-9001");
+      return Response.json({ operation_id: "1234567", client_request_id: "close-test-9001", status: "accepted" });
+    }
+    if (url.endsWith("/v1/trading/accounts/123456/operations/1234567")) {
+      return Response.json({ operation_id: "1234567", status: "confirmed" });
+    }
+    throw new Error("Unexpected mocked Exness request: " + url);
+  };
+
+  try {
+    const response = await worker.fetch(new Request("https://worker.test/api/exness/trade/close", {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        accountId: "123456", apiKey: "exnsk-examplekey123",
+        privateKey: "a".repeat(128), discoveryHost: "https://api.exness.com",
+        positionId: "9001", idempotencyKey: "close-test-9001", confirmLiveTrading: true
+      })
+    }), { FIREBASE_WEB_API_KEY: "test-key" });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.closeRequested, true);
+    assert.equal(result.brokerConfirmedClosed, true);
+    assert.equal(result.status, "confirmed");
+    assert.equal(closeRequests, 1);
+    assert.equal(snapshots, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("pending Exness close operation is never reported as closed", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = String(input);
+    if (url.includes("identitytoolkit.googleapis.com")) return Response.json({ users: [{ localId: "test-user" }] });
+    if (url.includes("/v1/trading/access-point")) return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    if (url.endsWith("/v1/trading/accounts/123456/snapshot")) return Response.json({ positions: [{ position_id: "9001" }] });
+    if (url.endsWith("/v1/trading/accounts/123456/positions/9001")) return Response.json({ operation_id: "1234567" });
+    if (url.endsWith("/v1/trading/accounts/123456/operations/1234567")) return Response.json({ status: "pending" });
+    throw new Error("Unexpected mocked Exness request: " + url);
+  };
+  try {
+    const response = await worker.fetch(new Request("https://worker.test/api/exness/trade/close", {
+      method: "POST",
+      headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        accountId: "123456", apiKey: "exnsk-examplekey123",
+        privateKey: "a".repeat(128), discoveryHost: "https://api.exness.com",
+        positionId: "9001", idempotencyKey: "close-test-pending", confirmLiveTrading: true
+      })
+    }), { FIREBASE_WEB_API_KEY: "test-key" });
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.closeRequested, true);
+    assert.equal(result.brokerConfirmedClosed, false);
+    assert.equal(result.status, "pending");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
