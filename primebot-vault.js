@@ -131,6 +131,42 @@ export class PrimeBotVault {
     return { ...snapshot, monitoredAt };
   }
 
+  async readDealsHistory(credentials, options) {
+    const { from, to, cursor, limit = 100 } = options;
+    const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+      /^\\d{4}-\\d{2}-\\d{2}T/.test(value);
+    if ((!cursor && !validDate(from)) || (to && !validDate(to)) ||
+        (from && to && Date.parse(to) <= Date.parse(from)) ||
+        !Number.isInteger(limit) || limit < 1 || limit > 200 ||
+        (cursor && (typeof cursor !== "string" || cursor.length > 2048))) {
+      throw new Error("Provide a valid UTC from/to range or a valid Exness pagination cursor; limit must be 1–200.");
+    }
+    const privateKey = await importExnessPrivateKey(credentials.privateKey);
+    const discoveryHost = trustedExnessHost(credentials.discoveryHost);
+    const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(credentials.accountId);
+    const discovery = await readExness(discoveryHost, discoveryPath, credentials.apiKey, privateKey);
+    if (String(discovery.account_id) !== credentials.accountId || typeof discovery.access_point !== "string") {
+      throw new Error("Exness discovery did not return the stored trading account.");
+    }
+    const accessHost = trustedExnessHost(discovery.access_point);
+    const query = new URLSearchParams();
+    if (cursor) query.set("cursor", cursor);
+    else {
+      query.set("from", from);
+      if (to) query.set("to", to);
+    }
+    query.set("limit", String(limit));
+    const path = "/v1/history/accounts/" + encodeURIComponent(credentials.accountId) + "/deals?" + query.toString();
+    const result = await readExness(accessHost, path, credentials.apiKey, privateKey);
+    if (!Array.isArray(result.items)) throw new Error("Exness deal history returned an unexpected response.");
+    return {
+      items: result.items,
+      ...(result.next_cursor ? { nextCursor: result.next_cursor } : {}),
+      ...(result.has_more !== undefined ? { hasMore: result.has_more } : {}),
+      ...(result.range ? { range: result.range } : {})
+    };
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const aad = this.ctx.id.toString();
@@ -187,6 +223,19 @@ export class PrimeBotVault {
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
+    if (request.method === "POST" && url.pathname === "/history/deals") {
+      const envelope = await this.ctx.storage.get("credentials");
+      if (!envelope) return json({ error: "Save encrypted Exness credentials before requesting deal history." }, 409);
+      if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ error: "Secure background storage is not configured." }, 503);
+      try {
+        const input = await request.json();
+        const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
+        return json(await this.readDealsHistory(credentials, input));
+      } catch (error) {
+        return json({ error: error.message || "Could not retrieve Exness deal history." }, 400);
+      }
+    }
+
     if (request.method === "POST" && url.pathname === "/monitor/start") {
       const envelope = await this.ctx.storage.get("credentials");
       if (!envelope) return json({ started: false, error: "Save encrypted Exness credentials before starting background monitoring." }, 409);
