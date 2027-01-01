@@ -734,14 +734,28 @@ export default {
           throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
         }
 
+        const accountState = snapshot.account_state ?? snapshot.payload?.account_state ?? {};
         return json({
+          source: "Exness account snapshot",
+          confirmedAt: new Date().toISOString(),
+          accountState: {
+            ...(accountState.balance !== undefined ? { balance: accountState.balance } : {}),
+            ...(accountState.equity !== undefined ? { equity: accountState.equity } : {}),
+            ...(accountState.used_margin !== undefined ? { usedMargin: accountState.used_margin } : {})
+          },
           positions: positions.map(position => ({
-            positionId: position.position_id ?? position.positionId ?? position.id ?? null,
+            positionId: String(position.position_id ?? position.positionId ?? position.id ?? ""),
             symbol: position.symbol ?? position.instrument ?? "—",
             volume: position.volume ?? "—",
             side: position.direction ?? position.side ?? position.type ?? "—",
             entry: position.open_price ?? position.openPrice ?? position.price_open ?? "—",
-            profit: position.profit ?? position.floating_profit ?? position.unrealized_pnl ?? "—"
+            currentPrice: position.current_price ?? position.currentPrice ?? "—",
+            profit: position.profit ?? position.floating_profit ?? position.unrealized_pnl ?? "—",
+            commission: position.commission ?? "—",
+            swap: position.swap ?? "—",
+            stopLossPrice: position.stop_loss_price ?? position.stopLossPrice ?? "—",
+            takeProfitPrice: position.take_profit_price ?? position.takeProfitPrice ?? "—",
+            state: position.state ?? "—"
           }))
         });
       } catch (error) {
