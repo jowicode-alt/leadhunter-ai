@@ -45,6 +45,7 @@ test("vault stores ciphertext only and never returns credentials", async () => {
   assert.equal(JSON.stringify(envelope).includes(credentials.privateKey), false);
   const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
   assert.equal(status.credentialsStored, true);
+  assert.equal(status.accountId, credentials.accountId);
   assert.equal(status.executionEnabled, false);
   assert.equal(status.backgroundState, "stopped");
   const stored = await decryptCredentials(envelope, secret, "firebase-user-1");
