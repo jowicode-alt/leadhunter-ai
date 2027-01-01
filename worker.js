@@ -56,6 +56,28 @@ async function requireFirebaseUser(request, env) {
 
 const accessPointCache = new Map();
 
+function decimalToScaled(value, scale) {
+  const text = String(value ?? "");
+  if (!/^[+]?(?:\\d+)(?:\\.\\d+)?$/.test(text)) return null;
+  const [whole, fraction = ""] = text.replace(/^\\+/, "").split(".");
+  if (fraction.length > scale) return null;
+  return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
+}
+
+export function validateInstrumentVolume(volume, conditions) {
+  const fields = [volume, conditions?.volume_min, conditions?.volume_max, conditions?.volume_step];
+  if (fields.some(value => value === undefined || value === null)) return false;
+  const scale = Math.max(...fields.map(value => {
+    const match = String(value).match(/\\.(\\d+)/);
+    return match ? match[1].length : 0;
+  }));
+  if (scale > 12) return false;
+  const [requested, minimum, maximum, step] = fields.map(value => decimalToScaled(value, scale));
+  if ([requested, minimum, maximum, step].some(value => value === null) ||
+      requested <= 0n || step <= 0n || minimum < 0n || maximum < minimum) return false;
+  return requested >= minimum && requested <= maximum && (requested - minimum) % step === 0n;
+}
+
 async function resolveAccessPoint(discoveryHost, accountId, apiKey, privateKey) {
   const cacheKey = discoveryHost + "|" + accountId + "|" + apiKey;
   const cached = accessPointCache.get(cacheKey);
@@ -308,6 +330,39 @@ export default {
       }
     }
 
+    if (request.method === "POST" && url.pathname === "/api/exness/instrument-conditions") {
+      try {
+        await requireFirebaseUser(request, env);
+        const input = await request.json();
+        const accountId = String(input.accountId || "").trim();
+        const apiKey = String(input.apiKey || "").trim();
+        const keyText = String(input.privateKey || "").trim();
+        const instrument = String(input.instrument || "").trim().toUpperCase();
+        const allowed = new Set(["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD", "XAUUSD", "BTCUSD"]);
+        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
+            !keyText || keyText.length > 4096 || !allowed.has(instrument)) {
+          throw Object.assign(new Error("Invalid Exness account, credentials or instrument."), { status: 400 });
+        }
+        const privateKey = await importExnessPrivateKey(keyText);
+        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
+        const path = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
+          "/instruments/" + encodeURIComponent(instrument) + "/conditions";
+        const conditions = await exnessRead(host, path, apiKey, privateKey);
+        return json({ instrument, conditions: {
+          tradeMode: conditions.trade_mode ?? null,
+          executionMode: conditions.exec_mode ?? null,
+          volumeMin: conditions.volume_min ?? null,
+          volumeMax: conditions.volume_max ?? null,
+          volumeStep: conditions.volume_step ?? null,
+          pointDigits: conditions.point_digits ?? null,
+          orderTypes: conditions.order_types ?? null,
+          tradeSessions: conditions.trade_sessions ?? null
+        }});
+      } catch (error) {
+        return json({ error: error.message || "Could not read Exness instrument conditions." }, error.status || 502, origin || APP_ORIGIN);
+      }
+    }
+
     if (request.method === "POST" && url.pathname === "/api/exness/trade/open") {
       try {
         await requireFirebaseUser(request, env);
@@ -344,6 +399,26 @@ export default {
           apiKey,
           privateKey
         );
+
+        const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
+        const account = await exnessRead(host, accountPath, apiKey, privateKey);
+        if (account.trade_mode === "trading_disabled" || account.account_status === "close_only") {
+          throw Object.assign(new Error("Exness account is not permitted to open new positions."), { status: 403 });
+        }
+
+        const conditionsPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
+          "/instruments/" + encodeURIComponent(instrument) + "/conditions";
+        const conditions = await exnessRead(host, conditionsPath, apiKey, privateKey);
+        if (conditions.trade_mode === "trading_disabled") {
+          throw Object.assign(new Error(instrument + " is currently disabled for trading on this Exness account."), { status: 403 });
+        }
+        if (Array.isArray(conditions.order_types) && conditions.order_types.length > 0 &&
+            !conditions.order_types.includes("market")) {
+          throw Object.assign(new Error("Exness does not currently allow market orders for " + instrument + "."), { status: 403 });
+        }
+        if (!validateInstrumentVolume(volume, conditions)) {
+          throw Object.assign(new Error("The requested " + volume + " lot size does not satisfy Exness volume_min, volume_max and volume_step for " + instrument + "."), { status: 400 });
+        }
 
         const idempotencyKey = "primebot-" + crypto.randomUUID();
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions";
