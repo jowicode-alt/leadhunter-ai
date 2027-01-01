@@ -58,7 +58,15 @@ async function readExness(host, path, apiKey, privateKey) {
   });
   if (response.status >= 300 && response.status < 400) throw new Error("Exness redirected a background monitoring request.");
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error_message || data.message || ("Exness background read failed (HTTP " + response.status + ")."));
+  if (!response.ok) {
+    const code = String(data.error_code || data.code || data.error || "");
+    const message = data.error_message || data.message || ("Exness background read failed (HTTP " + response.status + ").");
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      code,
+      rateLimited: response.status === 429 || /AUTH_RATE_LIMIT|RATE_LIMIT/i.test(code + " " + message)
+    });
+  }
   return data;
 }
 
@@ -113,13 +121,19 @@ export class PrimeBotVault {
 
   async readAccountSnapshot(credentials) {
     const privateKey = await importExnessPrivateKey(credentials.privateKey);
-    const discoveryHost = trustedExnessHost(credentials.discoveryHost);
-    const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(credentials.accountId);
-    const discovery = await readExness(discoveryHost, discoveryPath, credentials.apiKey, privateKey);
-    if (String(discovery.account_id) !== credentials.accountId || typeof discovery.access_point !== "string") {
-      throw new Error("Exness discovery did not return the stored trading account.");
+    let accessHost = await this.ctx.storage.get("exness-access-host");
+    if (typeof accessHost !== "string" || !accessHost) {
+      const discoveryHost = trustedExnessHost(credentials.discoveryHost);
+      const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(credentials.accountId);
+      const discovery = await readExness(discoveryHost, discoveryPath, credentials.apiKey, privateKey);
+      if (String(discovery.account_id) !== credentials.accountId || typeof discovery.access_point !== "string") {
+        throw new Error("Exness discovery did not return the stored trading account.");
+      }
+      accessHost = trustedExnessHost(discovery.access_point);
+      await this.ctx.storage.put("exness-access-host", accessHost);
+    } else {
+      accessHost = trustedExnessHost(accessHost);
     }
-    const accessHost = trustedExnessHost(discovery.access_point);
     const snapshotPath = "/v1/trading/accounts/" + encodeURIComponent(credentials.accountId) + "/snapshot";
     return normalizeBrokerSnapshot(await readExness(accessHost, snapshotPath, credentials.apiKey, privateKey));
   }
@@ -213,6 +227,9 @@ export class PrimeBotVault {
         await this.ctx.storage.put("bot-state", "stopped");
         await this.ctx.storage.delete("monitor-snapshot");
         await this.ctx.storage.delete("monitor-last-error");
+        await this.ctx.storage.delete("exness-access-host");
+        await this.ctx.storage.delete("monitor-rate-limit-count");
+        await this.ctx.storage.delete("monitor-next-retry-at");
         return json({ stored: true, encrypted: true, executionEnabled: false });
       } catch {
         return json({ error: "Could not encrypt and store the Exness credentials." }, 503);
@@ -224,6 +241,9 @@ export class PrimeBotVault {
       await this.ctx.storage.delete("credential-account-id");
       await this.ctx.storage.delete("monitor-snapshot");
       await this.ctx.storage.delete("monitor-last-error");
+      await this.ctx.storage.delete("exness-access-host");
+      await this.ctx.storage.delete("monitor-rate-limit-count");
+      await this.ctx.storage.delete("monitor-next-retry-at");
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
@@ -418,14 +438,24 @@ export class PrimeBotVault {
       await this.ctx.storage.put("monitor-last-error", "Encrypted Exness credentials or the encryption key are unavailable.");
       return;
     }
+    let nextDelay = MONITOR_INTERVAL_MS;
     try {
       const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
       await this.saveMonitorSnapshot(credentials);
+      await this.ctx.storage.put("monitor-rate-limit-count", 0);
+      await this.ctx.storage.delete("monitor-next-retry-at");
     } catch (error) {
       await this.ctx.storage.put("monitor-last-error", error.message || "Background account snapshot failed.");
+      if (error.rateLimited || error.status === 429 || /AUTH_RATE_LIMIT|RATE_LIMIT/i.test(String(error.code || "") + " " + String(error.message || ""))) {
+        const previous = Number(await this.ctx.storage.get("monitor-rate-limit-count") || 0);
+        const count = Math.min(previous + 1, 4);
+        nextDelay = Math.min(30 * 60_000, 5 * 60_000 * Math.pow(2, count - 1));
+        await this.ctx.storage.put("monitor-rate-limit-count", count);
+        await this.ctx.storage.put("monitor-next-retry-at", new Date(Date.now() + nextDelay).toISOString());
+      }
     } finally {
       if (await this.ctx.storage.get("bot-state") === "monitoring") {
-        await this.ctx.storage.setAlarm(Date.now() + MONITOR_INTERVAL_MS);
+        await this.ctx.storage.setAlarm(Date.now() + nextDelay);
       }
     }
   }
