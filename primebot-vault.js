@@ -255,7 +255,6 @@ export class PrimeBotVault {
         if (status === "rejected" || status === "failed") {
           await this.ctx.storage.delete("engine-pending-operation");
           await this.ctx.storage.put("engine-entry-retry-at", Date.now() + 60_000);
-          await this.ctx.storage.put("engine-entry-retry-at", Date.now() + 60_000);
           await this.ctx.storage.put("engine-last-error", "Exness " + status + " the previous order: " + String(operation.error_message || operation.error_code || "no reason supplied"));
           throw new Error("Exness " + status + " the previous order. No duplicate was submitted.");
         }
