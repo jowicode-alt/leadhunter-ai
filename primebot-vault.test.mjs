@@ -155,3 +155,49 @@ test("background monitor snapshots Exness state and reschedules without placing 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("normalizes Exness snapshot positions with P/L costs and protective prices", async () => {
+  const values = new Map();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (String(url).includes("/access-point")) {
+      return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
+    }
+    return Response.json({
+      account_state: { balance: "50.00", equity: "50.12", used_margin: "2.00" },
+      positions: [{
+        position_id: 12345, instrument: "EURUSD", direction: "buy",
+        volume: "0.01", open_price: "1.10020", current_price: "1.10120",
+        profit: "0.10", commission: "-0.01", swap: "0.00",
+        stop_loss_price: "1.09920", take_profit_price: "1.10120", state: "open"
+      }]
+    });
+  };
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "snapshot-user" }, storage }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+    const saved = await vault.fetch(new Request("https://vault.internal/credentials", {
+      method: "PUT", body: JSON.stringify(credentials), headers: { "content-type": "application/json" }
+    }));
+    assert.equal(saved.status, 200);
+    const snapshot = await vault.readAccountSnapshot(credentials);
+    assert.deepEqual(snapshot.accountState, { balance: "50.00", equity: "50.12", usedMargin: "2.00" });
+    assert.equal(snapshot.openPositions[0].positionId, "12345");
+    assert.equal(snapshot.openPositions[0].profit, "0.10");
+    assert.equal(snapshot.openPositions[0].commission, "-0.01");
+    assert.equal(snapshot.openPositions[0].swap, "0.00");
+    assert.equal(snapshot.openPositions[0].currentPrice, "1.10120");
+    assert.equal(snapshot.openPositions[0].stopLossPrice, "1.09920");
+    assert.equal(snapshot.openPositions[0].takeProfitPrice, "1.10120");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
