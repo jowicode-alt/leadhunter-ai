@@ -120,7 +120,7 @@ export class PrimeBotVault {
     }
     const accessHost = trustedExnessHost(discovery.access_point);
     const snapshotPath = "/v1/trading/accounts/" + encodeURIComponent(credentials.accountId) + "/snapshot";
-    return safeSnapshot(await readExness(accessHost, snapshotPath, credentials.apiKey, privateKey));
+    return normalizeBrokerSnapshot(await readExness(accessHost, snapshotPath, credentials.apiKey, privateKey));
   }
 
   async saveMonitorSnapshot(credentials) {
