@@ -60,6 +60,16 @@ export function buildLiveEntryPlan({
   if (String(accountCurrency || "").toUpperCase() !== "USD") return { allowed: false, reason: "Automated cash-risk execution requires a USD account.", orders: [] };
   if (accountTradeMode === "trading_disabled" || accountStatus === "close_only") return { allowed: false, reason: "The Exness account cannot open new positions.", orders: [] };
   if (instrumentTradeMode === "trading_disabled") return { allowed: false, reason: symbol + " is disabled for trading.", orders: [] };
+  if (Array.isArray(conditions?.order_types) && conditions.order_types.length && !conditions.order_types.includes("market")) {
+    return { allowed: false, reason: "Exness does not allow market execution for " + symbol + ".", orders: [] };
+  }
+  const minimum = Number(conditions?.volume_min), maximum = Number(conditions?.volume_max), step = Number(conditions?.volume_step);
+  const requested = Number(rule.volume);
+  if (![minimum, maximum, step].every(Number.isFinite) || step <= 0 ||
+      requested < minimum || requested > maximum ||
+      Math.abs((requested - minimum) / step - Math.round((requested - minimum) / step)) > 1e-8) {
+    return { allowed: false, reason: "The required 0.01 lot size does not satisfy Exness volume limits for " + symbol + ".", orders: [] };
+  }
   if (!validPrice(bid) || !validPrice(ask) || Number(ask) < Number(bid)) return { allowed: false, reason: "A valid live bid/ask quote is required.", orders: [] };
 
   const side = chooseTrendDirection(analysis);
