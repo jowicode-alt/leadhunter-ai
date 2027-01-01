@@ -59,7 +59,7 @@ const accessPointCache = new Map();
 function decimalToScaled(value, scale) {
   const text = String(value ?? "");
   if (!/^[+]?(?:\d+)(?:\.\d+)?$/.test(text)) return null;
-  const [whole, fraction = ""] = text.replace(/^\\+/, "").split(".");
+  const [whole, fraction = ""] = text.split(".");
   if (fraction.length > scale) return null;
   return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
 }
