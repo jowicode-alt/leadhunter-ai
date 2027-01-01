@@ -654,6 +654,7 @@ export class PrimeBotVault {
     }
 
     if (request.method === "POST" && url.pathname === "/monitor/start") {
+      if (await this.ctx.storage.get("bot-state") === "trading") return json({ started: false, error: "Live auto trading is active. Use Stop auto trading to stop new entries." }, 409);
       const envelope = await this.ctx.storage.get("credentials");
       if (!envelope) return json({ started: false, error: "Save encrypted Exness credentials before starting background monitoring." }, 409);
       if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ started: false, error: "Secure background storage is not configured." }, 503);
@@ -669,6 +670,7 @@ export class PrimeBotVault {
     }
 
     if (request.method === "POST" && url.pathname === "/monitor/stop") {
+      if (await this.ctx.storage.get("bot-state") === "trading") return json({ stopped: false, error: "Live auto trading is active. Use Stop auto trading to stop new entries." }, 409);
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ stopped: true, backgroundState: "stopped", executionEnabled: false });
@@ -697,7 +699,18 @@ export class PrimeBotVault {
         const conditions = await readExness(host, "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) +
           "/instruments/" + encodeURIComponent(instrument) + "/conditions", credentials.apiKey, privateKey);
         if (conditions.trade_mode === "trading_disabled") throw new Error(instrument + " is disabled for trading.");
-        if (Number(conditions.volume_min) > 0.01 || Number(conditions.volume_max) < 0.01) throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+        if (Array.isArray(conditions.order_types) && conditions.order_types.length && !conditions.order_types.includes("market")) {
+          throw new Error("Exness does not allow market execution for " + instrument + ".");
+        }
+        const minVolume = Number(conditions.volume_min), maxVolume = Number(conditions.volume_max), stepVolume = Number(conditions.volume_step);
+        if (![minVolume, maxVolume, stepVolume].every(Number.isFinite) || stepVolume <= 0 ||
+            0.01 < minVolume || 0.01 > maxVolume ||
+            Math.abs((0.01 - minVolume) / stepVolume - Math.round((0.01 - minVolume) / stepVolume)) > 1e-8) {
+          throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+        }
+        if ((await this.ctx.storage.get("entry-lock")) === true || Number(await this.ctx.storage.get("loss-streak") || 0) >= 3) {
+          throw new Error("The three-loss entry lockout is active. Review the closed trades before restarting.");
+        }
         if (await this.ctx.storage.get("engine-pending-operation")) {
           throw new Error("A previous Exness order is still awaiting reconciliation. PrimeBot will not risk a duplicate entry.");
         }
