@@ -1,4 +1,6 @@
-import { importExnessPrivateKey, signExnessGet, trustedExnessHost } from "./exness-api.js";
+import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExnessHost } from "./exness-api.js";
+import { buildLiveEntryPlan } from "./live-engine.mjs";
+import { analyzeCandles } from "./strategy.mjs";
 import { reconcileClosedPositions } from "./deal-history.mjs";
 
 const encoder = new TextEncoder();
@@ -68,6 +70,38 @@ async function readExness(host, path, apiKey, privateKey) {
     });
   }
   return data;
+}
+
+async function mutateExness(host, method, path, apiKey, privateKey, body, idempotencyKey) {
+  const headers = await signExnessRequest(method, path, apiKey, privateKey, body, idempotencyKey);
+  const response = await fetch(host + path, {
+    method, headers,
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+    redirect: "manual", signal: AbortSignal.timeout(12000)
+  });
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error("Exness redirected a live trading request; no retry was made.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(data.error_message || data.message || ("Exness trading request failed (HTTP " + response.status + ").")), {
+      status: response.status, code: data.error_code || data.code || null, exness: data
+    });
+  }
+  return data;
+}
+
+function currentCandleQuote(data) {
+  const rows = Array.isArray(data?.candles) ? data.candles : data?.payload?.candles;
+  const candle = Array.isArray(rows) ? rows[rows.length - 1] : null;
+  const bid = Number(candle?.bid?.close ?? candle?.bid_close);
+  const ask = Number(candle?.ask?.close ?? candle?.ask_close);
+  const time = Date.parse(candle?.time || "");
+  if (!candle || !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid ||
+      !Number.isFinite(time) || time > Date.now() + 5000 || Date.now() - time > 180000) {
+    throw new Error("Exness did not return a fresh, valid bid/ask quote. No order was submitted.");
+  }
+  return { bid, ask, candleTime: candle.time };
 }
 
 export function normalizeBrokerSnapshot(snapshot) {
@@ -182,6 +216,176 @@ export class PrimeBotVault {
     };
   }
 
+  async runLiveExecutionCycle(credentials) {
+    const instrument = String(await this.ctx.storage.get("engine-instrument") || "").toUpperCase();
+    if (!instrument) throw new Error("No instrument is selected for automated trading.");
+    const accountId = credentials.accountId;
+    const privateKey = await importExnessPrivateKey(credentials.privateKey);
+    let host = await this.ctx.storage.get("exness-access-host");
+    if (!host) {
+      await this.readAccountSnapshot(credentials);
+      host = await this.ctx.storage.get("exness-access-host");
+    }
+    host = trustedExnessHost(host);
+    const basePath = "/v1/trading/accounts/" + encodeURIComponent(accountId);
+    const accountPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) + "/account";
+    const account = await readExness(host, accountPath, credentials.apiKey, privateKey);
+    const accountCurrency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
+    if (accountCurrency !== "USD") throw new Error("Automated cash-risk execution requires a USD-denominated Exness account.");
+    const snapshotRaw = await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey);
+    let snapshot = normalizeBrokerSnapshot(snapshotRaw);
+    const currentPositions = snapshot.openPositions;
+    let managedIds = await this.ctx.storage.get("engine-position-ids") || [];
+    const pending = await this.ctx.storage.get("engine-pending-operation");
+
+    if (pending) {
+      if (!pending.operationId) {
+        const baseline = new Set(pending.baselinePositionIds || []);
+        const found = currentPositions.filter(p => !baseline.has(p.positionId) &&
+          p.instrument === instrument && p.direction === pending.side && p.volume === "0.01");
+        if (found.length) {
+          managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
+          await this.ctx.storage.put("engine-position-ids", managedIds);
+          await this.ctx.storage.delete("engine-pending-operation");
+        } else {
+          throw new Error("An Exness order request has an unknown outcome. PrimeBot has blocked duplicate entries until the broker snapshot can confirm it.");
+        }
+      } else {
+        const operationPath = basePath + "/operations/" + encodeURIComponent(pending.operationId);
+        const operation = await readExness(host, operationPath, credentials.apiKey, privateKey);
+        const status = String(operation.status ?? operation.operation?.status ?? "").toLowerCase();
+        if (status === "pending") throw new Error("Exness is still processing the previous order; duplicate entries are blocked.");
+        if (status === "rejected" || status === "failed") {
+          await this.ctx.storage.delete("engine-pending-operation");
+          await this.ctx.storage.put("engine-last-error", "Exness " + status + " the previous order: " + String(operation.error_message || operation.error_code || "no reason supplied"));
+          throw new Error("Exness " + status + " the previous order. No duplicate was submitted.");
+        }
+        if (status !== "confirmed") throw new Error("Exness returned an unknown operation status. New entries are blocked.");
+        const refreshed = normalizeBrokerSnapshot(await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey));
+        const baseline = new Set(pending.baselinePositionIds || []);
+        const found = refreshed.openPositions.filter(p => !baseline.has(p.positionId) &&
+          p.instrument === instrument && p.direction === pending.side && p.volume === "0.01");
+        if (!found.length) throw new Error("Exness confirmed the operation but the new position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
+        managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
+        await this.ctx.storage.put("engine-position-ids", managedIds);
+        await this.ctx.storage.delete("engine-pending-operation");
+        snapshot = refreshed;
+      }
+    }
+
+    const currentIds = new Set(snapshot.openPositions.map(p => p.positionId));
+    const closedIds = managedIds.filter(id => !currentIds.has(id));
+    if (closedIds.length) {
+      const startedAt = await this.ctx.storage.get("engine-started-at");
+      if (!startedAt) throw new Error("Bot trade history start time is missing; new entries are blocked.");
+      const allDeals = [];
+      let cursor = null;
+      let pages = 0;
+      let hasMore = true;
+      while (hasMore) {
+        if (++pages > 50) throw new Error("Bot trade reconciliation exceeded 50 history pages; new entries are blocked.");
+        const query = new URLSearchParams(cursor
+          ? { cursor, limit: "200" }
+          : { from: startedAt, to: new Date().toISOString(), limit: "200" });
+        const path = "/v1/history/accounts/" + encodeURIComponent(accountId) + "/deals?" + query.toString();
+        const page = await readExness(host, path, credentials.apiKey, privateKey);
+        if (!Array.isArray(page.items)) throw new Error("Exness returned invalid deal history for closed bot positions.");
+        allDeals.push(...page.items);
+        hasMore = page.has_more === true;
+        cursor = page.next_cursor || null;
+        if (hasMore && !cursor) throw new Error("Exness deal history omitted its next cursor; new entries are blocked.");
+      }
+      const closedDeals = allDeals.filter(item => closedIds.includes(String((item?.deal || item)?.position_id || "")));
+      const reconciled = reconcileClosedPositions(closedDeals, { accountCurrency, historyComplete: true });
+      if (!reconciled.complete || reconciled.positions.length !== closedIds.length) {
+        await this.ctx.storage.put("entry-lock", true);
+        await this.ctx.storage.put("entry-lock-reason", "A bot position closed but Exness deal history could not fully reconcile it. New entries are blocked.");
+        throw new Error("Closed bot positions could not be fully reconciled from Exness deal history. New entries are locked.");
+      }
+      let streak = Number(await this.ctx.storage.get("loss-streak") || 0);
+      for (const position of [...reconciled.positions].sort((a, b) => Date.parse(a.closedAt) - Date.parse(b.closedAt))) {
+        if (Number(position.netProfit) < 0) streak += 1;
+        else streak = 0;
+      }
+      await this.ctx.storage.put("loss-streak", streak);
+      if (streak >= 3) {
+        await this.ctx.storage.put("entry-lock", true);
+        await this.ctx.storage.put("entry-lock-reason", "Three consecutive losing bot positions were confirmed by Exness deal history.");
+        await this.ctx.storage.put("entry-lock-at", new Date().toISOString());
+      }
+      managedIds = managedIds.filter(id => !closedIds.includes(id));
+      await this.ctx.storage.put("engine-position-ids", managedIds);
+    }
+
+    const locked = (await this.ctx.storage.get("entry-lock")) === true;
+    const conditionsPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
+      "/instruments/" + encodeURIComponent(instrument) + "/conditions";
+    const conditions = await readExness(host, conditionsPath, credentials.apiKey, privateKey);
+    const timeframe = ["XAUUSD", "BTCUSD"].includes(instrument) ? "M1" : "M5";
+    const from = new Date().toISOString();
+    const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
+      "instrument=" + encodeURIComponent(instrument) + "&timeframe=" + timeframe +
+      "&price_type=bid&from=" + encodeURIComponent(from) + "&count=-100";
+    const candleData = await readExness(host, candlesPath, credentials.apiKey, privateKey);
+    const analysis = analyzeCandles(candleData.candles ?? candleData.payload?.candles, timeframe);
+    const quoteFrom = new Date(Date.now() - 120000).toISOString();
+    const quotePath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
+      "instrument=" + encodeURIComponent(instrument) + "&timeframe=M1&price_type=both&from=" +
+      encodeURIComponent(quoteFrom) + "&count=1";
+    const quote = currentCandleQuote(await readExness(host, quotePath, credentials.apiKey, privateKey));
+    const plan = buildLiveEntryPlan({
+      instrument, analysis, positions: snapshot.openPositions,
+      accountCurrency, accountTradeMode: account.trade_mode,
+      accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
+      conditions, bid: quote.bid, ask: quote.ask,
+      lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
+      entryLocked: locked, pendingOperation: false
+    });
+
+    if (plan.allowed && plan.orders.length) {
+      const order = plan.orders[0];
+      const idempotencyKey = "primebot-" + crypto.randomUUID();
+      const baselinePositionIds = snapshot.openPositions.map(p => p.positionId);
+      await this.ctx.storage.put("engine-pending-operation", {
+        action: "open", instrument, side: order.side, idempotencyKey,
+        baselinePositionIds, requestedAt: new Date().toISOString()
+      });
+      try {
+        const ack = await mutateExness(host, "POST", basePath + "/positions", credentials.apiKey, privateKey, {
+          instrument, side: order.side, volume: order.volume,
+          stop_loss_price: order.stop_loss_price,
+          take_profit_price: order.take_profit_price
+        }, idempotencyKey);
+        const operationId = String(ack.operation_id || "");
+        if (!/^\d{1,20}$/.test(operationId)) {
+          await this.ctx.storage.put("engine-pending-operation", {
+            action: "open", instrument, side: order.side, idempotencyKey,
+            baselinePositionIds, requestedAt: new Date().toISOString(), uncertain: true
+          });
+          throw new Error("Exness accepted an order request without a usable operation ID. Duplicate entries are blocked pending snapshot reconciliation.");
+        }
+        await this.ctx.storage.put("engine-pending-operation", {
+          action: "open", instrument, side: order.side, idempotencyKey,
+          operationId, baselinePositionIds, requestedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        if (error.status) await this.ctx.storage.delete("engine-pending-operation");
+        throw error;
+      }
+    }
+
+    await this.ctx.storage.put("monitor-snapshot", { ...snapshot, monitoredAt: Date.now() });
+    await this.ctx.storage.put("engine-last-cycle", {
+      at: new Date().toISOString(), instrument, timeframe, signal: analysis.signal,
+      trend: analysis.ema9 > analysis.ema21 && analysis.rsi > 50 ? "BUY" :
+        analysis.ema9 < analysis.ema21 && analysis.rsi < 50 ? "SELL" : "WAIT",
+      openPositions: snapshot.openPositions.filter(p => p.instrument === instrument).length,
+      managedPositions: managedIds.length, planReason: plan.reason
+    });
+    await this.ctx.storage.delete("engine-last-error");
+    return { instrument, analysis, quote, plan, openPositions: snapshot.openPositions };
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const aad = this.ctx.id.toString();
@@ -199,8 +403,13 @@ export class PrimeBotVault {
         lossStreak: await this.ctx.storage.get("loss-streak") || 0,
         entryLocked: (await this.ctx.storage.get("entry-lock")) === true,
         entryLockReason: await this.ctx.storage.get("entry-lock-reason") || null,
-        executionEnabled: false,
-        engine: "read-only-background-monitor"
+        executionEnabled: state === "trading",
+        engine: state === "trading" ? "exness-live-execution" : "read-only-background-monitor",
+        selectedInstrument: await this.ctx.storage.get("engine-instrument") || null,
+        lastExecutionCycle: await this.ctx.storage.get("engine-last-cycle") || null,
+        lastExecutionError: await this.ctx.storage.get("engine-last-error") || null,
+        pendingOperation: Boolean(await this.ctx.storage.get("engine-pending-operation")),
+        managedPositionIds: await this.ctx.storage.get("engine-position-ids") || []
       });
     }
     if (request.method === "PUT" && url.pathname === "/credentials") {
@@ -230,6 +439,12 @@ export class PrimeBotVault {
         await this.ctx.storage.delete("exness-access-host");
         await this.ctx.storage.delete("monitor-rate-limit-count");
         await this.ctx.storage.delete("monitor-next-retry-at");
+        await this.ctx.storage.delete("engine-instrument");
+        await this.ctx.storage.delete("engine-position-ids");
+        await this.ctx.storage.delete("engine-pending-operation");
+        await this.ctx.storage.delete("engine-started-at");
+        await this.ctx.storage.delete("engine-last-cycle");
+        await this.ctx.storage.delete("engine-last-error");
         return json({ stored: true, encrypted: true, executionEnabled: false });
       } catch {
         return json({ error: "Could not encrypt and store the Exness credentials." }, 503);
@@ -244,6 +459,12 @@ export class PrimeBotVault {
       await this.ctx.storage.delete("exness-access-host");
       await this.ctx.storage.delete("monitor-rate-limit-count");
       await this.ctx.storage.delete("monitor-next-retry-at");
+      await this.ctx.storage.delete("engine-instrument");
+      await this.ctx.storage.delete("engine-position-ids");
+      await this.ctx.storage.delete("engine-pending-operation");
+      await this.ctx.storage.delete("engine-started-at");
+      await this.ctx.storage.delete("engine-last-cycle");
+      await this.ctx.storage.delete("engine-last-error");
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
@@ -416,22 +637,54 @@ export class PrimeBotVault {
     }
 
     if (request.method === "POST" && url.pathname === "/start") {
-      return json({
-        started: false,
-        executionEnabled: false,
-        error: "Live background trading is not enabled. Read-only monitoring is available separately; no orders were submitted."
-      }, 409);
+      const envelope = await this.ctx.storage.get("credentials");
+      if (!envelope) return json({ started: false, executionEnabled: false, error: "Save encrypted Exness credentials before starting auto trading." }, 409);
+      if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ started: false, executionEnabled: false, error: "Secure background storage is not configured." }, 503);
+      let input;
+      try { input = await request.json(); } catch { return json({ started: false, error: "A live-trading confirmation and instrument are required." }, 400); }
+      const instrument = String(input.instrument || "").toUpperCase();
+      if (input.confirmLiveTrading !== true) return json({ started: false, executionEnabled: false, error: "Explicit live-trading confirmation is required." }, 403);
+      if (!["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"].includes(instrument)) {
+        return json({ started: false, executionEnabled: false, error: "Select one of the nine approved Exness instruments." }, 400);
+      }
+      try {
+        const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
+        const snapshot = await this.readAccountSnapshot(credentials);
+        const privateKey = await importExnessPrivateKey(credentials.privateKey);
+        const host = trustedExnessHost(await this.ctx.storage.get("exness-access-host"));
+        const account = await readExness(host, "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) + "/account", credentials.apiKey, privateKey);
+        const currency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
+        if (currency !== "USD") throw new Error("Auto trading requires a USD-denominated Exness account.");
+        if (account.trade_mode === "trading_disabled" || account.account_status === "close_only") throw new Error("This Exness account is not permitted to open new positions.");
+        const conditions = await readExness(host, "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) +
+          "/instruments/" + encodeURIComponent(instrument) + "/conditions", credentials.apiKey, privateKey);
+        if (conditions.trade_mode === "trading_disabled") throw new Error(instrument + " is disabled for trading.");
+        if (Number(conditions.volume_min) > 0.01 || Number(conditions.volume_max) < 0.01) throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.put("engine-instrument", instrument);
+        await this.ctx.storage.put("engine-position-ids", []);
+        await this.ctx.storage.delete("engine-pending-operation");
+        await this.ctx.storage.put("engine-started-at", new Date().toISOString());
+        await this.ctx.storage.put("engine-last-error", null);
+        await this.ctx.storage.put("bot-state", "trading");
+        await this.ctx.storage.setAlarm(Date.now() + 1000);
+        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument, timeframe: ["XAUUSD","BTCUSD"].includes(instrument) ? "M1" : "M5", intervalMs: MONITOR_INTERVAL_MS, snapshot, message: "PrimeBot live execution is armed. The first cycle will validate a fresh signal and attach broker-side stop-loss and take-profit prices before any entry." });
+      } catch (error) {
+        return json({ started: false, executionEnabled: false, error: error.message || "Could not start Exness auto trading." }, 409);
+      }
     }
     if (request.method === "POST" && url.pathname === "/stop") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.put("bot-state", "stopped");
-      return json({ stopped: true, executionEnabled: false, message: "Background trading is stopped; no new orders can be started." });
+      await this.ctx.storage.delete("engine-pending-operation");
+      return json({ stopped: true, executionEnabled: false, message: "New entries are stopped. Any positions already opened retain their broker-side stop-loss and take-profit orders." });
     }
     return json({ error: "Background service endpoint not found." }, 404);
   }
 
   async alarm() {
-    if (await this.ctx.storage.get("bot-state") !== "monitoring") return;
+    const state = await this.ctx.storage.get("bot-state");
+    if (!["monitoring", "trading"].includes(state)) return;
     const envelope = await this.ctx.storage.get("credentials");
     if (!envelope || !this.env.PRIMEBOT_ENCRYPTION_KEY) {
       await this.ctx.storage.put("bot-state", "stopped");
@@ -441,12 +694,21 @@ export class PrimeBotVault {
     let nextDelay = MONITOR_INTERVAL_MS;
     try {
       const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
-      await this.saveMonitorSnapshot(credentials);
+      if (state === "trading") {
+        const result = await this.runLiveExecutionCycle(credentials);
+        await this.ctx.storage.put("engine-last-result", {
+          at: new Date().toISOString(), instrument: result.instrument,
+          signal: result.analysis.signal, positions: result.openPositions.length
+        });
+      } else {
+        await this.saveMonitorSnapshot(credentials);
+      }
       await this.ctx.storage.put("monitor-rate-limit-count", 0);
       await this.ctx.storage.delete("monitor-next-retry-at");
     } catch (error) {
-      await this.ctx.storage.put("monitor-last-error", error.message || "Background account snapshot failed.");
-      if (error.rateLimited || error.status === 429 || /AUTH_RATE_LIMIT|RATE_LIMIT/i.test(String(error.code || "") + " " + String(error.message || ""))) {
+      const message = error.message || "Background execution cycle failed.";
+      await this.ctx.storage.put(state === "trading" ? "engine-last-error" : "monitor-last-error", message);
+      if (error.rateLimited || error.status === 429 || /AUTH_RATE_LIMIT|RATE_LIMIT/i.test(String(error.code || "") + " " + message)) {
         const previous = Number(await this.ctx.storage.get("monitor-rate-limit-count") || 0);
         const count = Math.min(previous + 1, 4);
         nextDelay = Math.min(30 * 60_000, 5 * 60_000 * Math.pow(2, count - 1));
@@ -454,7 +716,7 @@ export class PrimeBotVault {
         await this.ctx.storage.put("monitor-next-retry-at", new Date(Date.now() + nextDelay).toISOString());
       }
     } finally {
-      if (await this.ctx.storage.get("bot-state") === "monitoring") {
+      if (["monitoring", "trading"].includes(await this.ctx.storage.get("bot-state"))) {
         await this.ctx.storage.setAlarm(Date.now() + nextDelay);
       }
     }
