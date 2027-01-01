@@ -191,7 +191,7 @@ export default {
         firebaseAuth: "required for broker connection",
         exness: "authenticated connection; live trading endpoints require explicit confirmation",
         credentialStorage: "per-user encrypted Durable Object vault configured",
-        trading: "guarded live endpoints available; background execution remains disabled until its scheduler and risk controls are validated"
+        trading: "guarded live endpoints available; encrypted read-only background monitoring is available; automated live execution remains disabled pending verified protective exits and risk controls"
       });
     }
 
