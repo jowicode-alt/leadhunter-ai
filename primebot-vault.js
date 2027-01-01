@@ -246,16 +246,7 @@ export class PrimeBotVault {
 
     if (pending) {
       if (!pending.operationId) {
-        const baseline = new Set(pending.baselinePositionIds || []);
-        const found = currentPositions.filter(p => !baseline.has(p.positionId) &&
-          p.instrument === instrument && p.direction === pending.side && p.volume === "0.01");
-        if (found.length) {
-          managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
-          await this.ctx.storage.put("engine-position-ids", managedIds);
-          await this.ctx.storage.delete("engine-pending-operation");
-        } else {
-          throw new Error("An Exness order request has an unknown outcome. PrimeBot has blocked duplicate entries until the broker snapshot can confirm it.");
-        }
+        throw new Error("An Exness order request has an unknown outcome and no operation ID. PrimeBot has blocked duplicate entries for manual broker reconciliation; it will not guess whether the order opened.");
       } else {
         const operationPath = basePath + "/operations/" + encodeURIComponent(pending.operationId);
         const operation = await readExness(host, operationPath, credentials.apiKey, privateKey);
@@ -710,9 +701,6 @@ export class PrimeBotVault {
         }
         if ((await this.ctx.storage.get("entry-lock")) === true || Number(await this.ctx.storage.get("loss-streak") || 0) >= 3) {
           throw new Error("The three-loss entry lockout is active. Review the closed trades before restarting.");
-        }
-        if (await this.ctx.storage.get("engine-pending-operation")) {
-          throw new Error("A previous Exness order is still awaiting reconciliation. PrimeBot will not risk a duplicate entry.");
         }
         if (await this.ctx.storage.get("bot-state") === "trading") {
           return json({ started: true, executionEnabled: true, backgroundState: "trading",
