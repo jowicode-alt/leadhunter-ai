@@ -226,9 +226,12 @@ export default {
 
         const routes = {
           "/api/background/status": { method: "GET", target: "/status" },
+          "/api/background/entry-permission": { method: "GET", target: "/entry-permission" },
           "/api/background/credentials": { method: "PUT", target: "/credentials" },
           "/api/background/monitor/start": { method: "POST", target: "/monitor/start" },
           "/api/background/history/deals": { method: "POST", target: "/history/deals" },
+          "/api/background/loss-streak/reconcile": { method: "POST", target: "/loss-streak/reconcile" },
+          "/api/background/loss-streak/reset": { method: "POST", target: "/loss-streak/reset" },
           "/api/background/monitor/stop": { method: "POST", target: "/monitor/stop" },
           "/api/background/credentials/delete": { method: "DELETE", target: "/credentials" },
           "/api/background/start": { method: "POST", target: "/start" },
@@ -386,7 +389,17 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/exness/trade/open") {
       try {
-        await requireFirebaseUser(request, env);
+        const uid = await requireFirebaseUser(request, env);
+        if (!env.PRIMEBOT_VAULT) {
+          throw Object.assign(new Error("Loss-protection storage is unavailable; new entries are blocked."), { status: 503 });
+        }
+        const vault = env.PRIMEBOT_VAULT.get(env.PRIMEBOT_VAULT.idFromName("firebase:" + uid));
+        const permissionResponse = await vault.fetch(new Request("https://primebot-vault.internal/entry-permission"));
+        if (!permissionResponse.ok) throw Object.assign(new Error("Could not verify loss-protection lockout; new entries are blocked."), { status: 503 });
+        const permission = await permissionResponse.json();
+        if (permission.allowed !== true) {
+          throw Object.assign(new Error("New entries are locked after three consecutive losing closed positions. Existing positions may still be managed or closed."), { status: 423 });
+        }
         const input = await request.json();
 
         const accountId = String(input.accountId || "").trim();
