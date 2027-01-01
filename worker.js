@@ -145,7 +145,7 @@ export default {
         const side = String(input.side || "").trim().toLowerCase();
         const volume = String(input.volume || "").trim();
         const allowed = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid Exness trading credentials."), {status:400});
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid Exness trading credentials."), {status:400});
         if (!allowed.has(instrument) || !["buy","sell"].includes(side) || volume !== "0.01") throw Object.assign(new Error("Live order rejected locally: only approved instruments, BUY/SELL, and 0.01 lot are currently allowed."), {status:400});
         if (input.confirmLiveTrading !== true) throw Object.assign(new Error("Explicit live-trading confirmation is required."), {status:403});
         const privateKey = await importExnessPrivateKey(keyText);
@@ -164,7 +164,7 @@ export default {
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const positionId = String(input.positionId || "").trim();
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\\d{1,20}$/.test(positionId)) throw Object.assign(new Error("Invalid Exness account, credentials or position ID."), {status:400});
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(positionId)) throw Object.assign(new Error("Invalid Exness account, credentials or position ID."), {status:400});
         if (input.confirmLiveTrading !== true) throw Object.assign(new Error("Explicit live-trading confirmation is required."), {status:403});
         const privateKey = await importExnessPrivateKey(keyText);
         const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
@@ -182,7 +182,7 @@ export default {
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const operationId = String(input.operationId || "").trim();
-        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\\d{1,20}$/.test(operationId)) throw Object.assign(new Error("Invalid Exness operation lookup details."), {status:400});
+        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(operationId)) throw Object.assign(new Error("Invalid Exness operation lookup details."), {status:400});
         const privateKey = await importExnessPrivateKey(keyText);
         const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, privateKey);
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/operations/" + encodeURIComponent(operationId);
