@@ -32,7 +32,7 @@ jobs:
             echo "PRIMEBOT_ENCRYPTION_KEY GitHub secret is missing."
             exit 1
           fi
-          printf '%s' "$PRIMEBOT_ENCRYPTION_KEY" | wrangler secret put PRIMEBOT_ENCRYPTION_KEY
+          printf '%s' "$PRIMEBOT_ENCRYPTION_KEY" | wrangler versions secret put PRIMEBOT_ENCRYPTION_KEY
 
       - uses: cloudflare/wrangler-action@v3
         with:
