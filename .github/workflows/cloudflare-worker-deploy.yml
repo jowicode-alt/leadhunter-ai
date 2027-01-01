@@ -1,4 +1,6 @@
+
 name: Deploy PrimeBot Worker to Cloudflare
+
 on:
   push:
     branches: [main]
@@ -6,14 +8,17 @@ on:
       - "worker.js"
       - "exness-api.js"
       - "strategy.mjs"
+      - "primebot-vault.js"
       - "wrangler.toml"
       - ".github/workflows/cloudflare-worker-deploy.yml"
   workflow_dispatch:
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
