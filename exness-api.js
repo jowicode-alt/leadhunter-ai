@@ -44,6 +44,37 @@ export async function importExnessPrivateKey(value) {
   return crypto.subtle.importKey("pkcs8", privateKeyDer(value), { name: "Ed25519" }, false, ["sign"]);
 }
 
+export async function signExnessRequest(method, path, apiKey, privateKey, body = null, idempotencyKey = "") {
+  const verb = String(method).toUpperCase();
+  if (!["POST", "PATCH", "DELETE"].includes(verb)) throw new Error("Unsupported signed Exness request method.");
+  if (!/^[A-Za-z0-9._~-]{5,128}$/.test(idempotencyKey)) throw new Error("A valid Exness idempotency key is required.");
+  const bodyText = body === null ? "" : JSON.stringify(body);
+  const bodyBytes = encoder.encode(bodyText);
+  const bodyHash = b64url(await crypto.subtle.digest("SHA-256", bodyBytes));
+  const timestamp = Date.now();
+  const payload = {
+    api_key: apiKey,
+    idempotency_key: idempotencyKey,
+    timestamp,
+    sign_version: 1,
+    method: verb,
+    path,
+    body_hash: bodyHash
+  };
+  const raw = encoder.encode(JSON.stringify(payload));
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, raw));
+  return {
+    "User-Agent": "JowiPrimeBot/1.0",
+    "Content-Type": "application/json",
+    "EXN-API-KEY": apiKey,
+    "EXN-IDEMPOTENCY-KEY": idempotencyKey,
+    "EXN-TIMESTAMP": String(timestamp),
+    "EXN-SIGN-VERSION": "1",
+    "EXN-DATA": b64url(raw),
+    "EXN-SIGN": b64url(signature)
+  };
+}
+
 export async function signExnessGet(path, apiKey, privateKey) {
   const timestamp = Date.now();
   const bodyHash = b64url(await crypto.subtle.digest("SHA-256", new Uint8Array()));
