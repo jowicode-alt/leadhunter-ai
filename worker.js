@@ -58,7 +58,7 @@ const accessPointCache = new Map();
 
 function decimalToScaled(value, scale) {
   const text = String(value ?? "");
-  if (!/^[+]?(?:\\d+)(?:\\.\\d+)?$/.test(text)) return null;
+  if (!/^[+]?(?:\d+)(?:\.\d+)?$/.test(text)) return null;
   const [whole, fraction = ""] = text.replace(/^\\+/, "").split(".");
   if (fraction.length > scale) return null;
   return BigInt(whole) * (10n ** BigInt(scale)) + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
@@ -68,7 +68,7 @@ export function validateInstrumentVolume(volume, conditions) {
   const fields = [volume, conditions?.volume_min, conditions?.volume_max, conditions?.volume_step];
   if (fields.some(value => value === undefined || value === null)) return false;
   const scale = Math.max(...fields.map(value => {
-    const match = String(value).match(/\\.(\\d+)/);
+    const match = String(value).match(/\.(\d+)/);
     return match ? match[1].length : 0;
   }));
   if (scale > 12) return false;
