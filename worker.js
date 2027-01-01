@@ -37,6 +37,19 @@ async function requireFirebaseUser(request, env) {
   return user.localId;
 }
 
+const accessPointCache = new Map();
+async function resolveAccessPoint(discoveryHost, accountId, apiKey, privateKey) {
+ const cacheKey=discoveryHost+"|"+accountId+"|"+apiKey,cached=accessPointCache.get(cacheKey);
+ if(cached&&cached.expiresAt>Date.now())return cached.host;
+ const path="/v1/trading/access-point?account_id="+encodeURIComponent(accountId);
+ const discovery=await exnessRead(discoveryHost,path,apiKey,privateKey);
+ if(String(discovery.account_id)!==accountId||typeof discovery.access_point!=="string")throw new Error("Exness discovery did not return the requested account.");
+ const host=trustedExnessHost(discovery.access_point);
+ accessPointCache.set(cacheKey,{host,expiresAt:Date.now()+600000});
+ if(accessPointCache.size>500)for(const [key,value] of accessPointCache)if(value.expiresAt<=Date.now())accessPointCache.delete(key);
+ return host;
+}
+
 async function exnessRead(host, path, apiKey, privateKey) {
   const headers = await signExnessGet(path, apiKey, privateKey);
   const response = await fetch(host + path, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(12000) });
@@ -120,9 +133,7 @@ export default {
         const symbols = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]);
         if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !symbols.has(instrument)) throw Object.assign(new Error("Invalid broker credentials or instrument."), {status:400});
         const key = await importExnessPrivateKey(keyText);
-        const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
-        if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
-        const host = trustedExnessHost(discovery.access_point);
+        const host = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, key);
         const path = "/v1/server-events/accounts/" + encodeURIComponent(accountId) + "/ws/ticks";
         const headers = new Headers(await signExnessGet(path, apiKey, key));
         headers.set("Upgrade", "websocket");
@@ -174,9 +185,8 @@ export default {
         const keyText = String(input.privateKey || "").trim();
         if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096) throw Object.assign(new Error("Invalid broker credentials."), {status:400});
         const key = await importExnessPrivateKey(keyText);
-        const discovery = await exnessRead(trustedExnessHost(String(input.discoveryHost || "")), "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId), apiKey, key);
-        if (String(discovery.account_id) !== accountId) throw new Error("Account mismatch.");
-        const snapshot = await exnessRead(trustedExnessHost(discovery.access_point), "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
+        const accessHost = await resolveAccessPoint(trustedExnessHost(String(input.discoveryHost || "")), accountId, apiKey, key);
+        const snapshot = await exnessRead(accessHost, "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/snapshot", apiKey, key);
         const positions = snapshot.positions ?? snapshot.payload?.positions ?? snapshot.open_positions ?? snapshot.payload?.open_positions;
         if (!Array.isArray(positions)) throw new Error("Exness snapshot did not expose an open-position list. Live trades could not be verified.");
         return json({positions:positions.map(p=>({symbol:p.symbol??p.instrument??'—',volume:p.volume??'—',side:p.direction??p.side??p.type??'—',entry:p.open_price??p.openPrice??p.price_open??'—',profit:p.profit??p.floating_profit??p.unrealized_pnl??'—'}))});
@@ -202,10 +212,7 @@ export default {
         if (!Object.hasOwn(durations, timeframe)) throw Object.assign(new Error("Choose a supported timeframe."), { status: 400 });
         const discoveryHost = trustedExnessHost(String(input.discoveryHost || ""));
         const privateKey = await importExnessPrivateKey(privateKeyText);
-        const discoveryPath = "/v1/trading/access-point?account_id=" + encodeURIComponent(accountId);
-        const discovery = await exnessRead(discoveryHost, discoveryPath, apiKey, privateKey);
-        if (String(discovery.account_id) !== accountId || typeof discovery.access_point !== "string") throw new Error("Exness discovery did not return the requested account.");
-        const accessHost = trustedExnessHost(discovery.access_point);
+        const accessHost = await resolveAccessPoint(discoveryHost, accountId, apiKey, privateKey);
         const from = new Date().toISOString();
         const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles"
           + "?instrument=" + encodeURIComponent(instrument)
