@@ -254,6 +254,8 @@ export class PrimeBotVault {
         if (status === "pending") throw new Error("Exness is still processing the previous order; duplicate entries are blocked.");
         if (status === "rejected" || status === "failed") {
           await this.ctx.storage.delete("engine-pending-operation");
+          await this.ctx.storage.put("engine-entry-retry-at", Date.now() + 60_000);
+          await this.ctx.storage.put("engine-entry-retry-at", Date.now() + 60_000);
           await this.ctx.storage.put("engine-last-error", "Exness " + status + " the previous order: " + String(operation.error_message || operation.error_code || "no reason supplied"));
           throw new Error("Exness " + status + " the previous order. No duplicate was submitted.");
         }
@@ -315,6 +317,9 @@ export class PrimeBotVault {
     }
 
     const locked = (await this.ctx.storage.get("entry-lock")) === true;
+    const retryAt = Number(await this.ctx.storage.get("engine-entry-retry-at") || 0);
+    if (retryAt > Date.now()) throw new Error("New entries are paused after an Exness rejection until " + new Date(retryAt).toISOString() + ".");
+    if (retryAt) await this.ctx.storage.delete("engine-entry-retry-at");
     const conditionsPath = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
       "/instruments/" + encodeURIComponent(instrument) + "/conditions";
     const conditionsCache = await this.ctx.storage.get("engine-conditions-cache");
@@ -361,7 +366,10 @@ export class PrimeBotVault {
             take_profit_price: order.take_profit_price
           }, idempotencyKey);
         } catch (error) {
-          if (error.status) await this.ctx.storage.delete("engine-pending-operation");
+          if (error.status) {
+            await this.ctx.storage.delete("engine-pending-operation");
+            await this.ctx.storage.put("engine-entry-retry-at", Date.now() + 60_000);
+          }
           throw error;
         }
         const operationId = String(ack.operation_id || "");
@@ -434,7 +442,8 @@ export class PrimeBotVault {
         lastExecutionCycle: await this.ctx.storage.get("engine-last-cycle") || null,
         lastExecutionError: await this.ctx.storage.get("engine-last-error") || null,
         pendingOperation: Boolean(await this.ctx.storage.get("engine-pending-operation")),
-        managedPositionIds: await this.ctx.storage.get("engine-position-ids") || []
+        managedPositionIds: await this.ctx.storage.get("engine-position-ids") || [],
+        entryRetryAt: await this.ctx.storage.get("engine-entry-retry-at") || null
       });
     }
     if (request.method === "PUT" && url.pathname === "/credentials") {
@@ -472,6 +481,7 @@ export class PrimeBotVault {
         await this.ctx.storage.delete("engine-last-error");
         await this.ctx.storage.delete("engine-account-cache");
         await this.ctx.storage.delete("engine-conditions-cache");
+        await this.ctx.storage.delete("engine-entry-retry-at");
         return json({ stored: true, encrypted: true, executionEnabled: false });
       } catch {
         return json({ error: "Could not encrypt and store the Exness credentials." }, 503);
@@ -494,6 +504,7 @@ export class PrimeBotVault {
       await this.ctx.storage.delete("engine-last-error");
       await this.ctx.storage.delete("engine-account-cache");
       await this.ctx.storage.delete("engine-conditions-cache");
+      await this.ctx.storage.delete("engine-entry-retry-at");
       await this.ctx.storage.put("bot-state", "stopped");
       return json({ deleted: true, backgroundState: "stopped" });
     }
@@ -753,6 +764,8 @@ export class PrimeBotVault {
     } catch (error) {
       const message = error.message || "Background execution cycle failed.";
       await this.ctx.storage.put(state === "trading" ? "engine-last-error" : "monitor-last-error", message);
+      const entryRetryAt = Number(await this.ctx.storage.get("engine-entry-retry-at") || 0);
+      if (entryRetryAt > Date.now()) nextDelay = Math.max(nextDelay, entryRetryAt - Date.now());
       if (error.rateLimited || error.status === 429 || /AUTH_RATE_LIMIT|RATE_LIMIT/i.test(String(error.code || "") + " " + message)) {
         const previous = Number(await this.ctx.storage.get("monitor-rate-limit-count") || 0);
         const count = Math.min(previous + 1, 4);
