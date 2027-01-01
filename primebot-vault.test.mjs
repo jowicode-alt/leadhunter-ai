@@ -294,3 +294,40 @@ test("deal history rejects malformed ranges before contacting Exness", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("persistent loss lockout denies entries and requires explicit reset confirmation", async () => {
+  const values = new Map([
+    ["entry-lock", true],
+    ["entry-lock-reason", "Three consecutive fully closed losing positions"],
+    ["loss-streak", 3]
+  ]);
+  const vault = new PrimeBotVault({
+    id: { toString: () => "loss-lock-user" },
+    storage: {
+      get: async key => values.get(key),
+      put: async (key, value) => values.set(key, value),
+      delete: async key => values.delete(key),
+      deleteAlarm: async () => {}
+    }
+  }, { PRIMEBOT_ENCRYPTION_KEY: secret });
+
+  const permission = await (await vault.fetch(new Request("https://vault.internal/entry-permission"))).json();
+  assert.equal(permission.allowed, false);
+  assert.equal(permission.lossStreak, 3);
+
+  const denied = await vault.fetch(new Request("https://vault.internal/loss-streak/reset", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmReset: false })
+  }));
+  assert.equal(denied.status, 403);
+  assert.equal(values.get("entry-lock"), true);
+
+  const reset = await vault.fetch(new Request("https://vault.internal/loss-streak/reset", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmReset: true })
+  }));
+  assert.equal(reset.status, 200);
+  assert.equal(values.get("entry-lock"), false);
+  assert.equal(values.get("loss-streak"), 0);
+  const allowed = await (await vault.fetch(new Request("https://vault.internal/entry-permission"))).json();
+  assert.equal(allowed.allowed, true);
+});
