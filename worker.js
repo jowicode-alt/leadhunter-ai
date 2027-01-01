@@ -503,9 +503,12 @@ export default {
         const apiKey = String(input.apiKey || "").trim();
         const keyText = String(input.privateKey || "").trim();
         const positionId = String(input.positionId || "").trim();
+        const idempotencyKey = String(input.idempotencyKey || ("primebot-close-" + crypto.randomUUID())).trim();
 
-        if (!/^\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) || !keyText || keyText.length > 4096 || !/^\d{1,20}$/.test(positionId)) {
-          throw Object.assign(new Error("Invalid Exness account, credentials or position ID."), { status: 400 });
+        if (!/^\\d{1,20}$/.test(accountId) || !/^exnsk-[A-Za-z0-9_-]{8,}$/.test(apiKey) ||
+            !keyText || keyText.length > 4096 || !/^\\d{1,20}$/.test(positionId) ||
+            !/^[A-Za-z0-9._~-]{5,128}$/.test(idempotencyKey)) {
+          throw Object.assign(new Error("Invalid Exness account, credentials, position ID or close request ID."), { status: 400 });
         }
 
         if (input.confirmLiveTrading !== true) {
@@ -519,23 +522,74 @@ export default {
           apiKey,
           privateKey
         );
+        const basePath = "/v1/trading/accounts/" + encodeURIComponent(accountId);
+        const snapshotPath = basePath + "/snapshot";
+        const before = await exnessRead(host, snapshotPath, apiKey, privateKey);
+        const beforePositions = before.positions ?? before.payload?.positions ??
+          before.open_positions ?? before.payload?.open_positions;
+        if (!Array.isArray(beforePositions)) {
+          throw new Error("Exness snapshot did not expose open positions. The close request was not submitted.");
+        }
+        const alreadyClosed = !beforePositions.some(position =>
+          String(position.position_id ?? position.positionId ?? position.id ?? "") === positionId
+        );
+        if (alreadyClosed) {
+          return json({
+            accepted: false, closeRequested: false, brokerConfirmedClosed: true,
+            accountId, positionId, confirmedBy: "fresh Exness snapshot",
+            message: "The position is already absent from the latest Exness open-position snapshot."
+          });
+        }
 
-        const idempotencyKey = "primebot-close-" + crypto.randomUUID();
-        const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions/" + encodeURIComponent(positionId);
+        const path = basePath + "/positions/" + encodeURIComponent(positionId);
         const ack = await exnessTradeRequest(host, "DELETE", path, apiKey, privateKey, null, idempotencyKey);
+        const operationId = String(ack.operation_id || "");
+        if (!/^\\d{1,20}$/.test(operationId)) {
+          return json({
+            accepted: true, closeRequested: true, brokerConfirmedClosed: false,
+            accountId, positionId, clientRequestId: ack.client_request_id || idempotencyKey,
+            status: ack.status || "accepted",
+            message: "Exness accepted the close request but returned no usable operation ID. Check operation history and a fresh snapshot; do not submit a duplicate close."
+          });
+        }
+
+        const operationPath = basePath + "/operations/" + encodeURIComponent(operationId);
+        const operation = await exnessRead(host, operationPath, apiKey, privateKey);
+        const operationStatus = String(operation.status ?? operation.operation?.status ?? "unknown").toLowerCase();
+        let brokerConfirmedClosed = false;
+        let snapshotConfirmedAt = null;
+        if (operationStatus === "confirmed") {
+          const after = await exnessRead(host, snapshotPath, apiKey, privateKey);
+          const afterPositions = after.positions ?? after.payload?.positions ??
+            after.open_positions ?? after.payload?.open_positions;
+          if (!Array.isArray(afterPositions)) {
+            throw new Error("The close operation was confirmed, but Exness did not return an open-position list for final reconciliation.");
+          }
+          brokerConfirmedClosed = !afterPositions.some(position =>
+            String(position.position_id ?? position.positionId ?? position.id ?? "") === positionId
+          );
+          snapshotConfirmedAt = new Date().toISOString();
+        }
 
         return json({
           accepted: true,
+          closeRequested: true,
+          brokerConfirmedClosed,
           accountId,
           positionId,
-          operationId: ack.operation_id,
+          operationId,
           clientRequestId: ack.client_request_id || idempotencyKey,
-          status: ack.status || "accepted",
-          message: "Exness accepted the close request. Verify the final operation status."
+          status: operationStatus,
+          ...(snapshotConfirmedAt ? { snapshotConfirmedAt } : {}),
+          message: brokerConfirmedClosed
+            ? "Exness confirmed the close operation and a fresh account snapshot confirms the position is no longer open."
+            : operationStatus === "confirmed"
+              ? "Exness confirmed the operation, but the position remains in the latest snapshot. It is not reported as closed."
+              : "The close request was accepted but is not yet confirmed. Poll this operation ID and reconcile a fresh Exness snapshot; do not submit a duplicate close."
         });
       } catch (error) {
         return json({
-          error: error.message || "Could not submit the Exness close request.",
+          error: error.message || "Could not submit or reconcile the Exness close request.",
           ...(error.exness ? { exness: error.exness } : {})
         }, error.status || 502, origin || APP_ORIGIN);
       }
