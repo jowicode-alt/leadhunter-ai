@@ -14,7 +14,7 @@ const json = (data, status = 200, origin = APP_ORIGIN) => new Response(JSON.stri
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
     "access-control-allow-headers": "Authorization, Content-Type",
     "vary": "Origin"
   }
@@ -142,7 +142,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": origin,
-          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
           "access-control-allow-headers": "Authorization, Content-Type",
           "access-control-max-age": "600",
           "vary": "Origin"
@@ -171,6 +171,65 @@ export default {
         credentialStorage: "credentials supplied per signed request; not stored server-side",
         trading: "guarded endpoints available; background execution not configured"
       });
+    }
+
+    // Firebase-authenticated, per-user encrypted background credential vault.
+    if (url.pathname.startsWith("/api/background/")) {
+      try {
+        const uid = await requireFirebaseUser(request, env);
+
+        if (!env.PRIMEBOT_VAULT) {
+          throw Object.assign(
+            new Error("Background credential storage is not configured."),
+            { status: 503 }
+          );
+        }
+
+        const vaultId = env.PRIMEBOT_VAULT.idFromName("firebase:" + uid);
+        const vault = env.PRIMEBOT_VAULT.get(vaultId);
+
+        const routes = {
+          "/api/background/status": { method: "GET", target: "/status" },
+          "/api/background/credentials": { method: "PUT", target: "/credentials" },
+          "/api/background/start": { method: "POST", target: "/start" },
+          "/api/background/stop": { method: "POST", target: "/stop" }
+        };
+
+        const route = routes[url.pathname];
+        if (!route || request.method !== route.method) {
+          throw Object.assign(
+            new Error("Background service endpoint or method not found."),
+            { status: 404 }
+          );
+        }
+
+        let body;
+        if (route.method === "PUT" || route.method === "POST") {
+          if (!request.headers.get("content-type")?.includes("application/json")) {
+            throw Object.assign(new Error("Send background service details as JSON."), { status: 415 });
+          }
+          const length = Number(request.headers.get("content-length") || 0);
+          if (length > 12000) {
+            throw Object.assign(new Error("Background service request is too large."), { status: 413 });
+          }
+          body = await request.text();
+        }
+
+        const internalRequest = new Request("https://primebot-vault.internal" + route.target, {
+          method: route.method,
+          headers: body ? { "content-type": "application/json" } : undefined,
+          body
+        });
+        const response = await vault.fetch(internalRequest);
+        const result = await response.json();
+        return json(result, response.status, origin || APP_ORIGIN);
+      } catch (error) {
+        return json(
+          { error: error.message || "Background service request failed." },
+          error.status || 500,
+          origin || APP_ORIGIN
+        );
+      }
     }
 
     if (request.method === "POST" && url.pathname === "/api/exness/connect") {
