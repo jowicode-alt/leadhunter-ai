@@ -2,10 +2,26 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "leadhunter-ai",
   "main": "worker.js",
-  "compatibility_date": "2026-12-17",
+  "compatibility_date": "2026-12-31",
   "workers_dev": true,
   "vars": {
     "FIREBASE_WEB_API_KEY": "AIzaSyD7Z0zWtLU3ZGvfa67En5eKt9NNFQlC40Q"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "unsafe": {
+    "bindings": [
+      {
+        "name": "PRIMEBOT_VAULT",
+        "type": "durable_object_namespace",
+        "class_name": "PrimeBotVault",
+        "namespace_id": "6f98bfa9a3c24259880a6cb4e789bd1a"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PrimeBotVault"]
+    }
+  ]
 }
