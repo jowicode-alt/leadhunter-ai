@@ -439,6 +439,7 @@ export class PrimeBotVault {
         engine: state === "trading" ? "exness-live-execution" : "read-only-background-monitor",
         selectedInstrument: await this.ctx.storage.get("engine-instrument") || null,
         lastExecutionCycle: await this.ctx.storage.get("engine-last-cycle") || null,
+        lastExecutionResult: await this.ctx.storage.get("engine-last-result") || null,
         lastExecutionError: await this.ctx.storage.get("engine-last-error") || null,
         pendingOperation: Boolean(await this.ctx.storage.get("engine-pending-operation")),
         managedPositionIds: await this.ctx.storage.get("engine-position-ids") || [],
