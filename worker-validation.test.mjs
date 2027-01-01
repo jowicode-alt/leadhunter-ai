@@ -98,7 +98,10 @@ test("live market entry sends the calculated cash-risk stop with the Exness orde
     assert.equal(response.status, 200);
     assert.equal(result.stopLossPrice, "1.09920");
     assert.equal(result.configuredMaxLossUsd, 1);
+    assert.equal(result.takeProfitPrice, "1.10030");
+    assert.equal(result.configuredProfitTargetUsd, 0.10);
     assert.equal(submittedBody.stop_loss_price, "1.09920");
+    assert.equal(submittedBody.take_profit_price, "1.10030");
     assert.equal(submittedBody.volume, "0.01");
   } finally {
     globalThis.fetch = originalFetch;
