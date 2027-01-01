@@ -254,7 +254,7 @@ export class PrimeBotVault {
       if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ error: "Secure background storage is not configured." }, 503);
       try {
         const input = await request.json();
-        const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value)) && /^\\d{4}-\\d{2}-\\d{2}T/.test(value);
+        const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value)) && /^\d{4}-\d{2}-\d{2}T/.test(value);
         if (!validDate(input.from) || (input.to && !validDate(input.to)) ||
             (input.to && Date.parse(input.to) <= Date.parse(input.from))) {
           return json({ error: "Provide a valid UTC from date and optional later to date covering the complete trade history." }, 400);
