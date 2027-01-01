@@ -47,6 +47,7 @@ function renderBackgroundStatus(data){
  $('background-monitor-start').disabled=running||trading||!data.credentialsStored;$('background-monitor-stop').disabled=!running;
  $('live-engine-start').disabled=trading||!data.credentialsStored;$('live-engine-stop').disabled=!trading;
  $('live-engine-status').textContent=trading?'LIVE EXECUTION RUNNING · '+(data.selectedInstrument||'Selected instrument')+'. Real Exness orders may be submitted when the trend and risk checks pass.':'STOPPED · No automated orders are being placed.';
+ $('bot-status').textContent=trading?'LIVE AUTO TRADING RUNNING · '+(data.selectedInstrument||'Selected instrument'):data.credentialsStored?'Auto trading is ready to start after you select a pair.':'Live trading is not armed · Save and verify Exness credentials first.';
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.instrument||'')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
@@ -55,7 +56,7 @@ function renderBackgroundStatus(data){
  const snap=data.lastSnapshot;if(snap){const when=new Date(snap.monitoredAt).toLocaleString();$('background-monitor-details').textContent='Last account snapshot: '+when+' · '+(snap.openPositions?.length??0)+' open Exness position(s).'+(data.lastMonitorError?' Latest monitor warning: '+data.lastMonitorError:'');}else{$('background-monitor-details').textContent=data.lastMonitorError?'Monitor warning: '+data.lastMonitorError:'No background account snapshot yet.';}
  const streak=Number(data.lossStreak||0);$('loss-lockout-status').textContent=(data.entryLocked?'ENTRY LOCKED · ':'Entries allowed · ')+streak+' consecutive confirmed losing close(s).'+(data.entryLockReason?' '+data.entryLockReason:'');$('reset-loss-lockout').disabled=!data.entryLocked;
 }
-async function refreshBackgroundStatus(){if(!signedInUser)return;try{const data=await backgroundRequest('GET','/api/background/status');renderBackgroundStatus(data);}catch(error){$('background-monitor-status').textContent='Background monitor unavailable: '+error.message;$('background-monitor-start').disabled=true;$('background-monitor-stop').disabled=true;$('live-engine-start').disabled=true;$('live-engine-stop').disabled=true;}}
+async function refreshBackgroundStatus(){if(!signedInUser)return;try{const data=await backgroundRequest('GET','/api/background/status');renderBackgroundStatus(data);}catch(error){$('background-monitor-status').textContent='Background service unavailable: '+error.message;$('bot-status').textContent='Execution status unavailable · '+error.message;$('background-monitor-start').disabled=true;$('background-monitor-stop').disabled=true;$('live-engine-start').disabled=true;$('live-engine-stop').disabled=true;}}
 
 try{
  if(!firebaseConfig.apiKey)throw new Error('PrimeBot sign-in is not configured.');
