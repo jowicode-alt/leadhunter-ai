@@ -228,6 +228,7 @@ export default {
           "/api/background/status": { method: "GET", target: "/status" },
           "/api/background/credentials": { method: "PUT", target: "/credentials" },
           "/api/background/monitor/start": { method: "POST", target: "/monitor/start" },
+          "/api/background/history/deals": { method: "POST", target: "/history/deals" },
           "/api/background/monitor/stop": { method: "POST", target: "/monitor/stop" },
           "/api/background/credentials/delete": { method: "DELETE", target: "/credentials" },
           "/api/background/start": { method: "POST", target: "/start" },
