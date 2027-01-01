@@ -2,7 +2,7 @@
 import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExnessHost } from "./exness-api.js";
 import { analyzeCandles } from "./strategy.mjs";
 import { PrimeBotVault } from "./primebot-vault.js";
-import { calculateStopLossPrice } from "./risk.mjs";
+import { calculateStopLossPrice, calculateTakeProfitPrice } from "./risk.mjs";
 
 export { PrimeBotVault };
 
@@ -455,13 +455,17 @@ export default {
           instrument, side, volume, accountCurrency, conditions,
           bid: quote.bid, ask: quote.ask
         });
+        const profit = calculateTakeProfitPrice({
+          instrument, side, volume, accountCurrency, conditions,
+          bid: quote.bid, ask: quote.ask
+        });
 
         const idempotencyKey = "primebot-" + crypto.randomUUID();
         const path = "/v1/trading/accounts/" + encodeURIComponent(accountId) + "/positions";
 
         const ack = await exnessTradeRequest(
           host, "POST", path, apiKey, privateKey,
-          { instrument, side, volume, stop_loss_price: risk.stopLossPrice },
+          { instrument, side, volume, stop_loss_price: risk.stopLossPrice, take_profit_price: profit.takeProfitPrice },
           idempotencyKey
         );
 
@@ -474,6 +478,8 @@ export default {
           volume,
           stopLossPrice: risk.stopLossPrice,
           configuredMaxLossUsd: risk.riskUsd,
+          takeProfitPrice: profit.takeProfitPrice,
+          configuredProfitTargetUsd: profit.targetUsd,
           quote: { bid: quote.bid, ask: quote.ask, candleTime: quote.candleTime },
           operationId: ack.operation_id,
           clientRequestId: ack.client_request_id || idempotencyKey,
