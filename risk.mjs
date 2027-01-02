@@ -211,8 +211,13 @@ export function calculateAtrInitialStopLoss({ side, entryPrice, atr, conditions,
   const units=side==="buy" ? Math.ceil(raw*scale-1e-9) : Math.floor(raw*scale+1e-9);
   const stopLossPrice=(units/scale).toFixed(digits);
   if(!positive(stopLossPrice)) throw new Error("Calculated ATR stop is invalid.");
-  const minDistance=Number(conditions?.stops_level ?? conditions?.minimum_stop_distance ?? 0);
-  if(Number.isFinite(minDistance) && minDistance>0 && distance<minDistance) {
+  const pointSize = positive(conditions?.point_size) || 10 ** -digits;
+  const stopsLevelPoints = Number(conditions?.stops_level);
+  const explicitMinDistance = Number(conditions?.minimum_stop_distance);
+  const minDistance = Number.isFinite(explicitMinDistance) && explicitMinDistance > 0
+    ? explicitMinDistance
+    : Number.isFinite(stopsLevelPoints) && stopsLevelPoints > 0 ? stopsLevelPoints * pointSize : 0;
+  if (minDistance > 0 && distance + pointSize * 1e-6 < minDistance) {
     throw new Error("ATR stop is inside Exness minimum stop distance; order blocked.");
   }
   return { stopLossPrice, distance, atr:volatility, multiplier };
@@ -231,7 +236,17 @@ export function calculateRBasedTrailingStopPrice({ side, entryPrice, marketPrice
   const r=favorable/risk;
   if(r<0.7) return { active:false, r, reason:"waiting-for-break-even-threshold" };
   const cost=Math.max(0,Number(costsUsd)||0);
-  const cashPerPrice=lots*contract;
+  const quote = String(conditions?.quote_currency || "").toUpperCase();
+  const base = String(conditions?.base_currency || "").toUpperCase();
+  let quoteToUsd = 1;
+  if (quote !== "USD") {
+    if (base !== "USD" || !["JPY","CHF","CAD"].includes(quote)) {
+      return { active:false, r, reason:"verified-quote-to-USD-cost-conversion-unavailable" };
+    }
+    quoteToUsd = 1 / market;
+  }
+  const cashPerPrice=lots*contract*quoteToUsd;
+  if (!Number.isFinite(cashPerPrice) || cashPerPrice <= 0) return { active:false, r, reason:"invalid-cash-conversion" };
   const costDistance=cost/cashPerPrice;
   const beRaw=side==="buy" ? entry+costDistance : entry-costDistance;
   let candidate=beRaw;
@@ -245,8 +260,16 @@ export function calculateRBasedTrailingStopPrice({ side, entryPrice, marketPrice
   const units=side==="buy" ? Math.floor(candidate*scale+1e-9) : Math.ceil(candidate*scale-1e-9);
   const stopLossPrice=(units/scale).toFixed(digits), next=Number(stopLossPrice);
   const old=Number(currentStop);
-  const improves=Number.isFinite(next) && next>0 &&
-    (side==="buy" ? next<market && (!Number.isFinite(old)||next>old) : next>market && (!Number.isFinite(old)||next<old));
+  const pointSize = positive(conditions?.point_size) || 10 ** -digits;
+  const stopsLevelPoints = Number(conditions?.stops_level);
+  const explicitMinDistance = Number(conditions?.minimum_stop_distance);
+  const minDistance = Number.isFinite(explicitMinDistance) && explicitMinDistance > 0
+    ? explicitMinDistance
+    : Number.isFinite(stopsLevelPoints) && stopsLevelPoints > 0 ? stopsLevelPoints * pointSize : 0;
+  const marketDistance = side === "buy" ? market - next : next - market;
+  const brokerDistanceValid = marketDistance > 0 && marketDistance + pointSize * 1e-6 >= minDistance;
+  const improves=Number.isFinite(next) && next>0 && brokerDistanceValid &&
+    (side==="buy" ? (!Number.isFinite(old)||next>old) : (!Number.isFinite(old)||next<old));
   if(!improves) return { active:false, r, reason:"candidate-does-not-improve-or-is-too-close-to-market" };
   return { active:true, r, mode, stopLossPrice, breakEvenAtR:0.7, trailingAtR:1.0 };
 }
