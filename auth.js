@@ -55,6 +55,8 @@ function renderBackgroundStatus(data){
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.instrument||'')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
+ (data.trailingUpdatePending?'Trailing-stop update awaiting Exness confirmation. ':'')+
+ ((data.trailingStops||[]).length?'Trailing stops: '+data.trailingStops.map(t=>t.instrument+' #'+t.positionId+' '+t.status+(t.stopLossPrice?' · SL '+t.stopLossPrice:'')).join(' | ')+'. ':'')+
  (data.entryRetryAt?'New entries paused until '+new Date(data.entryRetryAt).toLocaleTimeString()+'. ':'')+
  (data.lastExecutionError?'Execution warning: '+data.lastExecutionError:'');
  const streak=Number(data.lossStreak||0);$('loss-lockout-status').textContent=(data.entryLocked?'ENTRY LOCKED · ':'Entries allowed · ')+streak+' consecutive confirmed losing close(s).'+(data.entryLockReason?' '+data.entryLockReason:'');$('reset-loss-lockout').disabled=!data.entryLocked;
