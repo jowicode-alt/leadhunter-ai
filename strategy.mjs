@@ -273,19 +273,19 @@ export function analyzeMultiTimeframe({ entryCandles }) {
   const fakeout = sweptHigh ? "BEAR_TRAP_OR_UPSIDE_FAKEOUT" : sweptLow ? "BULL_TRAP_OR_DOWNSIDE_FAKEOUT" : null;
   const entryFast = emaSeries(closes, 9).at(-1);
   const entrySlow = emaSeries(closes, 21).at(-1);
-  // M1 EMA momentum is the sole directional signal. M1 candle/chart/reversal/fakeout
-  // checkers remain diagnostic and cannot add higher-timeframe confirmation gates.
-  const bullishMomentum = entryFast > entrySlow && last.close >= entryFast;
-  const bearishMomentum = entryFast < entrySlow && last.close <= entryFast;
+  // Restore the original scalping direction rule: EMA 9/21 trend plus RSI 14 band.
+  // It is evaluated only on M1; no crossover, candle-pattern or higher-timeframe confirmation is required.
+  const bullishMomentum = entryFast > entrySlow && rsi > 50 && rsi < 75;
+  const bearishMomentum = entryFast < entrySlow && rsi < 50 && rsi > 25;
   let signal = "WAIT";
-  let reason = "M1 direction is not established yet.";
+  let reason = "M1 EMA 9/21 and RSI 14 have not aligned for an entry.";
   if (!fresh) reason = "Live M1 candle is stale; entries paused.";
   else if (bullishMomentum) {
     signal = "BUY";
-    reason = "Immediate bullish M1 direction: EMA9 above EMA21 and price above EMA9.";
+    reason = "Original scalping BUY: M1 EMA9 above EMA21 and RSI14 between 50 and 75.";
   } else if (bearishMomentum) {
     signal = "SELL";
-    reason = "Immediate bearish M1 direction: EMA9 below EMA21 and price below EMA9.";
+    reason = "Original scalping SELL: M1 EMA9 below EMA21 and RSI14 between 25 and 50.";
   }
   return {
     signal, reason, timeframe: "M1", candleTime: last.time,
@@ -294,6 +294,6 @@ export function analyzeMultiTimeframe({ entryCandles }) {
     entryEma9: round(entryFast), entryEma21: round(entrySlow),
     entryClose: round(last.close), impulseRange: round(range),
     averageRange: round(averageRange), impulseBody: round(body), averageBody: round(averageBody),
-    strategy: "M1_IMPULSE_MOMENTUM"
+    strategy: "EMA9_21_RSI14_SCALPING"
   };
 }
