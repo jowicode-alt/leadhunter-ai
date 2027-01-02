@@ -238,19 +238,14 @@ function detectStructureAndChartPatterns(rows,atr) {
   return {structure,chartPatterns:patterns};
 }
 
-export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles }) {
-  const trend = normalizedCompleted(trendCandles, 200);
-  const setup = normalizedCompleted(setupCandles, 50);
-  // Use the live, currently-forming M1 candle for immediate direction detection.
+export function analyzeMultiTimeframe({ entryCandles }) {
+  // All signal checkers and volatility measurements run on the entry timeframe only (M1).
+  // The live, currently-forming M1 candle is included for immediate direction detection.
   const entry = normalizedCompleted(entryCandles, 30, true);
-  const trendCloses = trend.map(c => c.close);
-  const setupCloses = setup.map(c => c.close);
-  const trend50 = emaSeries(trendCloses, 50).at(-1);
-  const trend200 = emaSeries(trendCloses, 200).at(-1);
-  const setup20 = emaSeries(setupCloses, 20).at(-1);
-  const setup50 = emaSeries(setupCloses, 50).at(-1);
-  const atr = atrValue(setup, 14);
-  const rsi = rsiSeries(entry.map(c => c.close), 14).at(-1);
+  const closes = entry.map(c => c.close);
+  const atr = atrValue(entry, 14);
+  const rsi = rsiSeries(closes, 14).at(-1);
+  const adx = adxValue(entry, 14);
   const last = entry.at(-1);
   const prior = entry.slice(-7, -1);
   const entryTime = normalizedCandleTime(last.time);
@@ -259,43 +254,27 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const averageBody = prior.reduce((sum, c) => sum + Math.abs(c.close - c.open), 0) / Math.max(1, prior.length);
   const range = last.high - last.low;
   const body = Math.abs(last.close - last.open);
-  const bullish = last.close > last.open;
-  const bearish = last.close < last.open;
-  const closeNearHigh = range > 0 && (last.high - last.close) / range <= 0.2;
-  const closeNearLow = range > 0 && (last.close - last.low) / range <= 0.2;
   const priorHigh = Math.max(...prior.map(c => c.high));
   const priorLow = Math.min(...prior.map(c => c.low));
   const candlePatterns = detectCandlePatterns(entry);
   const { structure, chartPatterns } = detectStructureAndChartPatterns(entry, atr);
-  const entryRsi = rsiSeries(entry.map(c=>c.close),14);
-  const highs = swingPoints(entry,"high"), lows = swingPoints(entry,"low");
-  const bullishDivergence = lows.length>=2 && lows.at(-1)<lows.at(-2) &&
-    entryRsi.at(-1)>entryRsi[Math.max(0,entry.length-4)];
-  const bearishDivergence = highs.length>=2 && highs.at(-1)>highs.at(-2) &&
-    entryRsi.at(-1)<entryRsi[Math.max(0,entry.length-4)];
+  const entryRsi = rsiSeries(closes, 14);
+  const highs = swingPoints(entry, "high"), lows = swingPoints(entry, "low");
+  const bullishDivergence = lows.length >= 2 && lows.at(-1) < lows.at(-2) &&
+    entryRsi.at(-1) > entryRsi[Math.max(0, entry.length - 4)];
+  const bearishDivergence = highs.length >= 2 && highs.at(-1) > highs.at(-2) &&
+    entryRsi.at(-1) < entryRsi[Math.max(0, entry.length - 4)];
   const reversalPatterns = [
-    ...(bullishDivergence?["BULLISH_RSI_DIVERGENCE"]:[]),
-    ...(bearishDivergence?["BEARISH_RSI_DIVERGENCE"]:[])
+    ...(bullishDivergence ? ["BULLISH_RSI_DIVERGENCE"] : []),
+    ...(bearishDivergence ? ["BEARISH_RSI_DIVERGENCE"] : [])
   ];
-  const adx = adxValue(setup,14);
   const sweptHigh = last.high > priorHigh && last.close <= priorHigh;
   const sweptLow = last.low < priorLow && last.close >= priorLow;
   const fakeout = sweptHigh ? "BEAR_TRAP_OR_UPSIDE_FAKEOUT" : sweptLow ? "BULL_TRAP_OR_DOWNSIDE_FAKEOUT" : null;
-  const breakoutUp = last.close > priorHigh;
-  const breakoutDown = last.close < priorLow;
-  const entryFast = emaSeries(entry.map(c => c.close), 9).at(-1);
-  const entrySlow = emaSeries(entry.map(c => c.close), 21).at(-1);
-  const upTrend = trend50 > trend200 && setup20 > setup50;
-  const downTrend = trend50 < trend200 && setup20 < setup50;
-  const setupBullish = setup20 > setup50;
-  const setupBearish = setup20 < setup50;
-  const bullishPattern = candlePatterns.some(p => ["BULLISH_ENGULFING","HAMMER","BULLISH_MARUBOZU","INSIDE_BAR_BULLISH_BREAKOUT","MORNING_STAR","THREE_WHITE_SOLDIERS_CANDIDATE"].includes(p));
-  const bearishPattern = candlePatterns.some(p => ["BEARISH_ENGULFING","SHOOTING_STAR","BEARISH_MARUBOZU","INSIDE_BAR_BEARISH_BREAKDOWN","EVENING_STAR","THREE_BLACK_CROWS_CANDIDATE"].includes(p));
-  const bullishStructure = structure === "BULLISH_HH_HL";
-  const bearishStructure = structure === "BEARISH_LH_LL";
-  // Immediate scalping direction: the live M1 EMA9/EMA21 relationship
-  // and current price location determine direction. Higher timeframes,
-  // candle patterns, fakeouts and RSI remain diagnostics, not entry gates.
+  const entryFast = emaSeries(closes, 9).at(-1);
+  const entrySlow = emaSeries(closes, 21).at(-1);
+  // M1 EMA momentum is the sole directional signal. M1 candle/chart/reversal/fakeout
+  // checkers remain diagnostic and cannot add higher-timeframe confirmation gates.
   const bullishMomentum = entryFast > entrySlow && last.close >= entryFast;
   const bearishMomentum = entryFast < entrySlow && last.close <= entryFast;
   let signal = "WAIT";
@@ -309,14 +288,12 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
     reason = "Immediate bearish M1 direction: EMA9 below EMA21 and price below EMA9.";
   }
   return {
-    signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
+    signal, reason, timeframe: "M1", candleTime: last.time,
     candlePatterns, chartPatterns, reversalPatterns, marketStructure: structure, fakeout,
-    trendEma50: round(trend50), trendEma200: round(trend200),
-    setupEma20: round(setup20), setupEma50: round(setup50),
-    adx: round(adx), rsi: round(rsi), atr: round(atr), entryEma9: round(entryFast), entryEma21: round(entrySlow),
-    setupClose: round(setup.at(-1).close), entryClose: round(last.close),
-    impulseRange: round(range), averageRange: round(averageRange),
-    impulseBody: round(body), averageBody: round(averageBody),
-    strategy: "IMPULSE_MOMENTUM"
+    adx: round(adx), rsi: round(rsi), atr: round(atr),
+    entryEma9: round(entryFast), entryEma21: round(entrySlow),
+    entryClose: round(last.close), impulseRange: round(range),
+    averageRange: round(averageRange), impulseBody: round(body), averageBody: round(averageBody),
+    strategy: "M1_IMPULSE_MOMENTUM"
   };
 }
