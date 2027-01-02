@@ -214,10 +214,10 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   let reason = "Waiting for a strong directional impulse and breakout on the selected pair.";
   if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
   else if (range > atr * 3) reason = "Abnormal volatility expansion; entries paused.";
-  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp && rsi >= 52 && rsi <= 98) {
+  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp && rsi >= 52 && rsi <= 100) {
     signal = "BUY";
     reason = "Bullish impulse: expanding M1 range and body, close near high, breakout, and M15/M5 trend alignment.";
-  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown && rsi >= 2 && rsi <= 48) {
+  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown && rsi >= 0 && rsi <= 48) {
     signal = "SELL";
     reason = "Bearish impulse: expanding M1 range and body, close near low, breakdown, and M15/M5 trend alignment.";
   }
