@@ -464,23 +464,18 @@ export class PrimeBotVault {
       const data = await readExness(host, path, credentials.apiKey, privateKey);
       return data.candles ?? data.payload?.candles;
     };
-    const [trendCandles, setupCandles, entryCandles] = await Promise.all([
-      fetchCandles("M15"), fetchCandles("M5"), fetchCandles("M1")
-    ]);
+    // Fetch only the selected entry timeframe. No M5/M15 confirmation data is requested.
+    const entryCandles = await fetchCandles("M1");
     let analysis = null;
     let analysisError = null;
     try {
-      analysis = analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles });
+      analysis = analyzeMultiTimeframe({ entryCandles });
     } catch (error) {
-      analysisError = error.message || "Multi-timeframe entry analysis unavailable.";
+      analysisError = error.message || "M1 entry analysis unavailable.";
     }
-    // Position protection is independent of entry-signal availability.
-    let managementAtr = analysis?.atr ?? null;
-    if (!managementAtr) {
-      try { managementAtr = analyzeCandles(setupCandles, "M5").atr; }
-      catch { managementAtr = null; }
-    }
-    const timeframe = "M15/M5/M1";
+    // M1 ATR also supplies the initial protective stop and trailing calculations.
+    const managementAtr = analysis?.atr ?? null;
+    const timeframe = "M1";
     const quoteFrom = new Date(Date.now() - 120000).toISOString();
     const quotePath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
       "instrument=" + encodeURIComponent(instrument) + "&timeframe=M1&price_type=both&from=" +
