@@ -1056,7 +1056,8 @@ export class PrimeBotVault {
     try {
       const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
       if (state === "trading") {
-        const instruments = await this.ctx.storage.get("engine-enabled-instruments") || ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
+        const selectedInstrument = await this.ctx.storage.get("engine-instrument");
+        const instruments = selectedInstrument ? [selectedInstrument] : [];
         const results = [];
         for (const instrument of instruments) {
           if (await this.ctx.storage.get("bot-state") !== "trading") break;
