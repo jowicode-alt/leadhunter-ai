@@ -7,7 +7,7 @@ const fx = {
   base_currency: "EUR", quote_currency: "USD", calc_mode: "forex",
   volume_min: "0.01", volume_max: "100", volume_step: "0.01"
 };
-const analysis = { signal: "BUY", atr: 0.0004, reason: "TREND_PULLBACK_MOMENTUM confirmed" };
+const analysis = { signal: "BUY", atr: 0.001, reason: "TREND_PULLBACK_MOMENTUM confirmed" };
 const base = {
   instrument: "EURUSD", analysis, positions: [],
   accountCurrency: "USD", accountTradeMode: "full", accountStatus: "active",
@@ -62,7 +62,7 @@ test("all nine instruments use the same initial ATR stop policy without fixed ta
     ["BTCUSD", { ...fx, contract_size:"1", point_digits:2, base_currency:"BTC", quote_currency:"USD", calc_mode:"cfd" }, 90000,90010]
   ];
   for (const [instrument,conditions,bid,ask] of instruments) {
-    const plan=buildLiveEntryPlan({...base,instrument,conditions,bid,ask});
+    const plan=buildLiveEntryPlan({...base,instrument,conditions,bid,ask,analysis:{...analysis,atr:instrument==="EURUSD"?0.001:instrument==="XAUUSD"?1:100}});
     assert.equal(plan.allowed,true);
     assert.equal(plan.orders.length,2);
     assert.ok(plan.orders.every(o=>o.stop_loss_price && o.take_profit_price===null));
