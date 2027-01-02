@@ -124,9 +124,10 @@ function normalizedCandleTime(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function normalizedCompleted(raw, minimum = 35) {
+function normalizedCompleted(raw, minimum = 35, includeCurrent = false) {
   if (!Array.isArray(raw)) throw new Error("Exness returned an invalid multi-timeframe candle list.");
-  const rows = raw.slice(0, -1).map(c => ({
+  const source = includeCurrent ? raw : raw.slice(0, -1);
+  const rows = source.map(c => ({
     time: c.time ?? c.open_time ?? c.timestamp ?? null,
     open: Number(c.bid?.open ?? c.open),
     high: Number(c.bid?.high ?? c.high),
@@ -240,7 +241,8 @@ function detectStructureAndChartPatterns(rows,atr) {
 export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles }) {
   const trend = normalizedCompleted(trendCandles, 200);
   const setup = normalizedCompleted(setupCandles, 50);
-  const entry = normalizedCompleted(entryCandles, 30);
+  // Use the live, currently-forming M1 candle for immediate direction detection.
+  const entry = normalizedCompleted(entryCandles, 30, true);
   const trendCloses = trend.map(c => c.close);
   const setupCloses = setup.map(c => c.close);
   const trend50 = emaSeries(trendCloses, 50).at(-1);
@@ -291,28 +293,20 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const bearishPattern = candlePatterns.some(p => ["BEARISH_ENGULFING","SHOOTING_STAR","BEARISH_MARUBOZU","INSIDE_BAR_BEARISH_BREAKDOWN","EVENING_STAR","THREE_BLACK_CROWS_CANDIDATE"].includes(p));
   const bullishStructure = structure === "BULLISH_HH_HL";
   const bearishStructure = structure === "BEARISH_LH_LL";
-  // Scalping bias: accept either aligned higher-timeframe trend or M5 setup trend,
-  // but never trade directly against both. M1 momentum triggers entries without
-  // waiting for a fresh EMA crossover or an unusually large breakout candle.
-  const bullishBias = (upTrend || setupBullish) && !(trend50 < trend200 && setupBearish);
-  const bearishBias = (downTrend || setupBearish) && !(trend50 > trend200 && setupBullish);
-  const bullishMomentum = entryFast > entrySlow && rsi >= 50 && last.close >= entryFast &&
-    (bullish || bullishPattern || bullishStructure);
-  const bearishMomentum = entryFast < entrySlow && rsi <= 50 && last.close <= entryFast &&
-    (bearish || bearishPattern || bearishStructure);
+  // Immediate scalping direction: the live M1 EMA9/EMA21 relationship
+  // and current price location determine direction. Higher timeframes,
+  // candle patterns, fakeouts and RSI remain diagnostics, not entry gates.
+  const bullishMomentum = entryFast > entrySlow && last.close >= entryFast;
+  const bearishMomentum = entryFast < entrySlow && last.close <= entryFast;
   let signal = "WAIT";
-  let reason = "Waiting for M1 momentum to align with the higher-timeframe direction.";
-  if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
-  else if (range > atr * 3) reason = "Abnormal volatility expansion; entries paused.";
-  else if (fakeout) reason = "Fakeout detected (" + fakeout + "); waiting for the next confirmed momentum move.";
-  else if (bullishBias && bullishMomentum) {
+  let reason = "M1 direction is not established yet.";
+  if (!fresh) reason = "Live M1 candle is stale; entries paused.";
+  else if (bullishMomentum) {
     signal = "BUY";
-    reason = "M1 bullish momentum aligned with the M15/M5 trend.";
-  } else if (bearishBias && bearishMomentum) {
+    reason = "Immediate bullish M1 direction: EMA9 above EMA21 and price above EMA9.";
+  } else if (bearishMomentum) {
     signal = "SELL";
-    reason = "M1 bearish momentum aligned with the M15/M5 trend.";
-  } else if (breakoutUp || breakoutDown) {
-    reason = "Breakout detected; waiting for M1 momentum and higher-timeframe alignment.";
+    reason = "Immediate bearish M1 direction: EMA9 below EMA21 and price below EMA9.";
   }
   return {
     signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
