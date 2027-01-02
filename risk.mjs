@@ -217,3 +217,36 @@ export function calculateAtrInitialStopLoss({ side, entryPrice, atr, conditions,
   }
   return { stopLossPrice, distance, atr:volatility, multiplier };
 }
+
+
+export function calculateRBasedTrailingStopPrice({ side, entryPrice, marketPrice, currentStop, initialRiskDistance, atr, costsUsd = 0, volume, conditions, accountCurrency }) {
+  const entry=positive(entryPrice), market=positive(marketPrice), risk=positive(initialRiskDistance);
+  const volatility=positive(atr), lots=positive(volume), contract=positive(conditions?.contract_size);
+  const digits=Number(conditions?.point_digits);
+  if(!["buy","sell"].includes(side) || !entry || !market || !risk || !volatility || !lots || !contract ||
+      !Number.isInteger(digits) || digits<0 || digits>10 || String(accountCurrency).toUpperCase()!=="USD") {
+    return { active:false, reason:"missing-risk-or-market-data" };
+  }
+  const favorable=side==="buy" ? market-entry : entry-market;
+  const r=favorable/risk;
+  if(r<0.7) return { active:false, r, reason:"waiting-for-break-even-threshold" };
+  const cost=Math.max(0,Number(costsUsd)||0);
+  const cashPerPrice=lots*contract;
+  const costDistance=cost/cashPerPrice;
+  const beRaw=side==="buy" ? entry+costDistance : entry-costDistance;
+  let candidate=beRaw;
+  let mode="break-even";
+  if(r>=1.0) {
+    candidate=side==="buy" ? market-volatility*1.2 : market+volatility*1.2;
+    candidate=side==="buy" ? Math.max(candidate,beRaw) : Math.min(candidate,beRaw);
+    mode="atr-trailing";
+  }
+  const scale=10**digits;
+  const units=side==="buy" ? Math.floor(candidate*scale+1e-9) : Math.ceil(candidate*scale-1e-9);
+  const stopLossPrice=(units/scale).toFixed(digits), next=Number(stopLossPrice);
+  const old=Number(currentStop);
+  const improves=Number.isFinite(next) && next>0 &&
+    (side==="buy" ? next<market && (!Number.isFinite(old)||next>old) : next>market && (!Number.isFinite(old)||next<old));
+  if(!improves) return { active:false, r, reason:"candidate-does-not-improve-or-is-too-close-to-market" };
+  return { active:true, r, mode, stopLossPrice, breakEvenAtR:0.7, trailingAtR:1.0 };
+}
