@@ -54,6 +54,7 @@ function renderBackgroundStatus(data){
  $('bot-status').textContent=trading?'Running · '+(data.selectedInstrument||'Selected instrument'):data.credentialsStored?'Select an instrument and press START.':'Connect Exness to enable trading.';
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.instrument||'')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
+  (trading?'Nominal cycle: 10 seconds; actual delivery may be delayed. ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
  (data.trailingUpdatePending?'Trailing-stop update awaiting Exness confirmation. ':'')+
  ((data.trailingStops||[]).length?'Trailing stops: '+data.trailingStops.map(t=>t.instrument+' #'+t.positionId+' '+t.status+(t.stopLossPrice?' · SL '+t.stopLossPrice:'')).join(' | ')+'. ':'')+
