@@ -616,7 +616,10 @@ export class PrimeBotVault {
 
     const signalKey = analysis?.signal && analysis.signal !== "WAIT" && analysis.candleTime
       ? instrument + ":" + analysis.signal + ":" + String(analysis.candleTime) : null;
-    const duplicateSignal = signalKey && await this.ctx.storage.get("engine-last-signal:" + instrument) === signalKey;
+    const sameInstrumentManagedOpen = snapshot.openPositions.some(position =>
+      position.instrument === instrument && managedIds.includes(position.positionId));
+    const duplicateSignal = sameInstrumentManagedOpen &&
+      signalKey && await this.ctx.storage.get("engine-last-signal:" + instrument) === signalKey;
     const plan = buildLiveEntryPlan({
       instrument, analysis: duplicateSignal ? { signal: "WAIT", reason: "This completed M1 signal has already been executed." } : analysis,
       positions: snapshot.openPositions,
