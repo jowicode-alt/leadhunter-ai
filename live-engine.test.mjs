@@ -71,3 +71,12 @@ test("invalid quotes and unsupported account currencies cannot produce an order"
   assert.equal(buildLiveEntryPlan({...base,ask:0}).allowed,false);
   assert.equal(buildLiveEntryPlan({...base,accountCurrency:"EUR"}).allowed,false);
 });
+
+
+test("account-wide cap limits new orders to ten total positions across instruments", () => {
+  const nine = Array.from({length:9},(_,i)=>({instrument:i<4?"GBPUSD":"USDJPY",direction:"buy",positionId:String(i)}));
+  const plan = buildLiveEntryPlan({...base,positions:nine,globalMaxPositions:10});
+  assert.equal(plan.orders.length,1);
+  const ten = [...nine,{instrument:"XAUUSD",direction:"buy",positionId:"10"}];
+  assert.equal(buildLiveEntryPlan({...base,positions:ten,globalMaxPositions:10}).orders.length,0);
+});
