@@ -99,7 +99,7 @@ function currentCandleQuote(data) {
   const bid = Number(candle?.bid?.close ?? candle?.bid_close);
   const ask = Number(candle?.ask?.close ?? candle?.ask_close);
   const rawTime = candle?.time;
-  const time = typeof rawTime === "number" || (typeof rawTime === "string" && /^\\d+(?:\\.\\d+)?$/.test(rawTime))
+  const time = typeof rawTime === "number" || (typeof rawTime === "string" && /^\d+(?:\\.\d+)?$/.test(rawTime))
     ? (Number(rawTime) < 1e12 ? Number(rawTime) * 1000 : Number(rawTime))
     : Date.parse(rawTime || "");
   if (!candle || !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid ||
