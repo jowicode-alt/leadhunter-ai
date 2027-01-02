@@ -178,6 +178,56 @@ function atrValue(candles, period = 14) {
   return value;
 }
 
+
+function candleShape(c) {
+  const range=Math.max(1e-12,c.high-c.low), body=Math.abs(c.close-c.open);
+  return {range,body,upper:c.high-Math.max(c.open,c.close),lower:Math.min(c.open,c.close)-c.low,
+    bullish:c.close>c.open,bearish:c.close<c.open};
+}
+function detectCandlePatterns(rows) {
+  const n=rows.length,a=rows[n-1],b=rows[n-2],c=rows[n-3],A=candleShape(a),B=candleShape(b),C=candleShape(c),p=[];
+  if(A.bullish&&B.bearish&&a.open<=b.close&&a.close>=b.open&&A.body>B.body*.8)p.push("BULLISH_ENGULFING");
+  if(A.bearish&&B.bullish&&a.open>=b.close&&a.close<=b.open&&A.body>B.body*.8)p.push("BEARISH_ENGULFING");
+  if(A.bullish&&A.lower>=Math.max(A.body*2,A.range*.5)&&A.upper<=A.range*.2)p.push("HAMMER");
+  if(A.bearish&&A.upper>=Math.max(A.body*2,A.range*.5)&&A.lower<=A.range*.2)p.push("SHOOTING_STAR");
+  if(A.bullish&&A.body>=A.range*.82&&A.upper<=A.range*.1&&A.lower<=A.range*.1)p.push("BULLISH_MARUBOZU");
+  if(A.bearish&&A.body>=A.range*.82&&A.upper<=A.range*.1&&A.lower<=A.range*.1)p.push("BEARISH_MARUBOZU");
+  if(b.high<c.high&&b.low>c.low&&a.close>c.high&&A.bullish)p.push("INSIDE_BAR_BULLISH_BREAKOUT");
+  if(b.high<c.high&&b.low>c.low&&a.close<c.low&&A.bearish)p.push("INSIDE_BAR_BEARISH_BREAKDOWN");
+  const small=B.body<=C.body*.55&&B.body<=A.body*.55;
+  if(C.bearish&&small&&A.bullish&&a.close>(c.open+c.close)/2)p.push("MORNING_STAR");
+  if(C.bullish&&small&&A.bearish&&a.close<(c.open+c.close)/2)p.push("EVENING_STAR");
+  if(rows.slice(-3).every(x=>x.close>x.open))p.push("THREE_WHITE_SOLDIERS_CANDIDATE");
+  if(rows.slice(-3).every(x=>x.close<x.open))p.push("THREE_BLACK_CROWS_CANDIDATE");
+  return p;
+}
+function swingPoints(rows,side) {
+  const points=[],r=rows.slice(-36);
+  for(let i=1;i<r.length-1;i++){
+    const v=side==="high"?r[i].high:r[i].low,l=side==="high"?r[i-1].high:r[i-1].low,
+      q=side==="high"?r[i+1].high:r[i+1].low;
+    if(side==="high"?v>l&&v>=q:v<l&&v<=q)points.push(v);
+  }
+  return points;
+}
+function detectStructureAndChartPatterns(rows,atr) {
+  const h=swingPoints(rows,"high").slice(-3),l=swingPoints(rows,"low").slice(-3);
+  const hh=h.length>=2&&h.at(-1)>h.at(-2),hl=l.length>=2&&l.at(-1)>l.at(-2),
+    lh=h.length>=2&&h.at(-1)<h.at(-2),ll=l.length>=2&&l.at(-1)<l.at(-2);
+  const structure=hh&&hl?"BULLISH_HH_HL":lh&&ll?"BEARISH_LH_LL":"MIXED_OR_RANGE";
+  const recent=rows.slice(-12),prior=rows.slice(-24,-12);
+  const rh=Math.max(...recent.map(x=>x.high)),rl=Math.min(...recent.map(x=>x.low));
+  const ph=prior.length?Math.max(...prior.map(x=>x.high)):rh,pl=prior.length?Math.min(...prior.map(x=>x.low)):rl;
+  const rw=rh-rl,pw=ph-pl,patterns=[];
+  if(prior.length===12&&rw<pw*.78)patterns.push("RANGE_COMPRESSION_TRIANGLE_CANDIDATE");
+  if(rw>0&&rw<=atr*2.2)patterns.push("TIGHT_RANGE");
+  if(prior.length===12&&pw>atr*2&&rw<pw*.65)patterns.push("FLAG_OR_PENNANT_CANDIDATE");
+  const tol=Math.max(atr*.28,1e-10);
+  if(h.length>=2&&Math.abs(h.at(-1)-h.at(-2))<=tol)patterns.push("DOUBLE_TOP_CANDIDATE");
+  if(l.length>=2&&Math.abs(l.at(-1)-l.at(-2))<=tol)patterns.push("DOUBLE_BOTTOM_CANDIDATE");
+  return {structure,chartPatterns:patterns};
+}
+
 export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles }) {
   const trend = normalizedCompleted(trendCandles, 200);
   const setup = normalizedCompleted(setupCandles, 50);
@@ -204,25 +254,40 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const closeNearLow = range > 0 && (last.close - last.low) / range <= 0.2;
   const priorHigh = Math.max(...prior.map(c => c.high));
   const priorLow = Math.min(...prior.map(c => c.low));
+  const candlePatterns = detectCandlePatterns(entry);
+  const { structure, chartPatterns } = detectStructureAndChartPatterns(entry, atr);
+  const sweptHigh = last.high > priorHigh && last.close <= priorHigh;
+  const sweptLow = last.low < priorLow && last.close >= priorLow;
+  const fakeout = sweptHigh ? "BEAR_TRAP_OR_UPSIDE_FAKEOUT" : sweptLow ? "BULL_TRAP_OR_DOWNSIDE_FAKEOUT" : null;
   const rangeExpansion = averageRange > 0 && range >= averageRange * 1.35;
   const bodyExpansion = averageBody > 0 && body >= averageBody * 1.25;
   const breakoutUp = last.close > priorHigh;
   const breakoutDown = last.close < priorLow;
   const upTrend = trend50 > trend200 && setup20 > setup50;
   const downTrend = trend50 < trend200 && setup20 < setup50;
+  const bullishPattern = candlePatterns.some(p => ["BULLISH_ENGULFING","HAMMER","BULLISH_MARUBOZU","INSIDE_BAR_BULLISH_BREAKOUT","MORNING_STAR","THREE_WHITE_SOLDIERS_CANDIDATE"].includes(p));
+  const bearishPattern = candlePatterns.some(p => ["BEARISH_ENGULFING","SHOOTING_STAR","BEARISH_MARUBOZU","INSIDE_BAR_BEARISH_BREAKDOWN","EVENING_STAR","THREE_BLACK_CROWS_CANDIDATE"].includes(p));
+  const bullishStructure = structure === "BULLISH_HH_HL";
+  const bearishStructure = structure === "BEARISH_LH_LL";
   let signal = "WAIT";
   let reason = "Waiting for a strong directional impulse and breakout on the selected pair.";
   if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
   else if (range > atr * 3) reason = "Abnormal volatility expansion; entries paused.";
-  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp && rsi >= 52 && rsi <= 100) {
+  else if (fakeout) reason = "Fakeout detected (" + fakeout + "); waiting for confirmed reversal or fresh breakout.";
+  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp &&
+      rsi >= 52 && rsi <= 100 && (bullishPattern || bullishStructure)) {
     signal = "BUY";
-    reason = "Bullish impulse: expanding M1 range and body, close near high, breakout, and M15/M5 trend alignment.";
-  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown && rsi >= 0 && rsi <= 48) {
+    reason = "Bullish impulse breakout confirmed by M15/M5 trend and M1 candle/structure pattern.";
+  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown &&
+      rsi >= 0 && rsi <= 48 && (bearishPattern || bearishStructure)) {
     signal = "SELL";
-    reason = "Bearish impulse: expanding M1 range and body, close near low, breakdown, and M15/M5 trend alignment.";
+    reason = "Bearish impulse breakdown confirmed by M15/M5 trend and M1 candle/structure pattern.";
+  } else if (breakoutUp || breakoutDown) {
+    reason = "Breakout lacks candle/market-structure confirmation or multi-timeframe alignment.";
   }
   return {
     signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
+    candlePatterns, chartPatterns, marketStructure: structure, fakeout,
     trendEma50: round(trend50), trendEma200: round(trend200),
     setupEma20: round(setup20), setupEma50: round(setup50),
     adx: null, rsi: round(rsi), atr: round(atr),
