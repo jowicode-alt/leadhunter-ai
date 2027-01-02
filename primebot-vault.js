@@ -341,16 +341,6 @@ export class PrimeBotVault {
     let snapshot = normalizeBrokerSnapshot(snapshotRaw);
     const currentPositions = snapshot.openPositions;
     let managedIds = await this.ctx.storage.get("engine-position-ids") || [];
-    const equity = Number(snapshot.accountState?.equity);
-    const utcDay = new Date().toISOString().slice(0,10);
-    let dailyBaseline = await this.ctx.storage.get("engine-daily-equity-baseline");
-    if (!dailyBaseline || dailyBaseline.day !== utcDay) {
-      if (!Number.isFinite(equity) || equity <= 0) throw new Error("Verified account equity is unavailable; daily loss protection blocks new entries.");
-      dailyBaseline = { day: utcDay, equity, recordedAt: new Date().toISOString() };
-      await this.ctx.storage.put("engine-daily-equity-baseline", dailyBaseline);
-    }
-    const dailyLossPercent = Number.isFinite(equity) && dailyBaseline.equity > 0
-      ? Math.max(0, (dailyBaseline.equity - equity) / dailyBaseline.equity * 100) : null;
     const pending = await this.ctx.storage.get("engine-pending-operation");
 
     if (pending) {
@@ -589,29 +579,6 @@ export class PrimeBotVault {
     await this.ctx.storage.put("engine-trailing-peaks", peaks);
     await this.ctx.storage.put("engine-trailing-status", trailingStates);
 
-    let newsClear = false;
-    let newsBlockedEvents = [];
-    let newsError = null;
-    try {
-      const calendar = await economicCalendar(this.ctx.storage);
-      const news = economicNewsStatus(instrument, calendar.events);
-      newsClear = news.clear;
-      newsBlockedEvents = news.blockedEvents;
-    } catch (error) {
-      // Keep scalping available if the external calendar is temporarily unavailable.
-      // Daily drawdown and verified portfolio-risk limits remain mandatory.
-      newsClear = true;
-      newsError = error.message || "Economic calendar unavailable; news filter bypassed for this cycle.";
-    }
-    let portfolioOpenRiskPercent = null;
-    try {
-      portfolioOpenRiskPercent = await calculatePortfolioOpenRisk({
-        positions: snapshot.openPositions, accountCurrency, equity, currentInstrument: instrument,
-        currentConditions: conditions, host, accountId, apiKey: credentials.apiKey,
-        privateKey, storage: this.ctx.storage
-      });
-    } catch { portfolioOpenRiskPercent = null; }
-
     const signalKey = analysis?.signal && analysis.signal !== "WAIT" && analysis.candleTime
       ? instrument + ":" + analysis.signal + ":" + String(analysis.candleTime) : null;
     // Repeated scans can add 0.01-lot positions while momentum remains valid,
@@ -624,7 +591,6 @@ export class PrimeBotVault {
       conditions, bid: quote.bid, ask: quote.ask,
       lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
       entryLocked: locked, pendingOperation: false, globalMaxPositions: 5,
-      newsClear, dailyLossPercent, portfolioOpenRiskPercent
     });
 
     if (plan.allowed && plan.orders.length) {
@@ -707,8 +673,7 @@ export class PrimeBotVault {
       analysisError,
       trend: analysis?.signal || "WAIT",
       openPositions: snapshot.openPositions.filter(p => p.instrument === instrument).length,
-      managedPositions: managedIds.length, planReason: plan.reason, dailyLossPercent,
-      portfolioOpenRiskPercent, newsClear, newsBlockedEvents, newsError
+      managedPositions: managedIds.length, planReason: plan.reason
     });
     await this.ctx.storage.delete("engine-last-error");
     return { instrument, analysis, quote, plan, openPositions: snapshot.openPositions };
