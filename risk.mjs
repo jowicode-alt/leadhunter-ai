@@ -148,3 +148,51 @@ export function calculateTakeProfitPrice({ instrument, side, volume, accountCurr
     profitRate: Number(profitRate.toFixed(10))
   };
 }
+
+
+export function calculateTrailingStopPrice({ instrument, side, volume, accountCurrency, conditions, openPrice, bestPrice, bid, ask }) {
+  const targetUsd = configuredProfitUsd(instrument);
+  if (targetUsd === null) throw new Error("No approved trailing-stop target is configured for " + instrument + ".");
+  if (!["buy", "sell"].includes(side)) throw new Error("A BUY or SELL direction is required for trailing-stop calculation.");
+  if (String(accountCurrency || "").toUpperCase() !== "USD") throw new Error("Trailing stops require a USD-denominated Exness account.");
+  const lots = positive(volume);
+  const contractSize = positive(conditions?.contract_size);
+  const digits = Number(conditions?.point_digits);
+  const entry = positive(openPrice);
+  const peak = positive(bestPrice);
+  const bidPrice = positive(bid);
+  const askPrice = positive(ask);
+  if (!lots || !contractSize || !Number.isInteger(digits) || digits < 0 || digits > 10 ||
+      !entry || !peak || !bidPrice || !askPrice || askPrice < bidPrice) {
+    throw new Error("Exness did not provide valid trailing-stop prices or instrument conditions.");
+  }
+  const base = String(conditions.base_currency || "").toUpperCase();
+  const quote = String(conditions.quote_currency || "").toUpperCase();
+  let profitRate = 1;
+  if (quote !== "USD") {
+    if (base !== "USD" || !["JPY", "CHF", "CAD"].includes(quote)) {
+      throw new Error("A verified quote-to-USD conversion is unavailable for " + instrument + ".");
+    }
+    const mode = String(conditions.calc_mode || "").toLowerCase();
+    profitRate = mode === "forex" || mode === "forex_no_leverage"
+      ? (side === "buy" ? 1 / bidPrice : 1 / askPrice)
+      : (side === "buy" ? 1 / askPrice : 1 / bidPrice);
+  }
+  const cashPerPriceUnit = lots * contractSize * profitRate;
+  if (!Number.isFinite(cashPerPriceUnit) || cashPerPriceUnit <= 0) throw new Error("Invalid cash value for trailing-stop calculation.");
+  const favorableMove = side === "buy" ? peak - entry : entry - peak;
+  const activationUsd = targetUsd * 0.5;
+  const activationDistance = activationUsd / cashPerPriceUnit;
+  if (favorableMove + 1e-12 < activationDistance) return { active: false, activationUsd, targetUsd };
+  const trailDistance = (targetUsd * 0.25) / cashPerPriceUnit;
+  const rawStop = side === "buy" ? peak - trailDistance : peak + trailDistance;
+  const scale = 10 ** digits;
+  const units = side === "buy" ? Math.floor(rawStop * scale + 1e-9) : Math.ceil(rawStop * scale - 1e-9);
+  const stopLossPrice = (units / scale).toFixed(digits);
+  const stop = Number(stopLossPrice);
+  if (!Number.isFinite(stop) || stop <= 0 ||
+      (side === "buy" && stop >= bidPrice) || (side === "sell" && stop <= askPrice)) {
+    return { active: false, activationUsd, targetUsd, reason: "candidate-not-beyond-current-market" };
+  }
+  return { active: true, stopLossPrice, activationUsd, targetUsd, trailDistance };
+}
