@@ -1,17 +1,14 @@
-import {
-  calculateStopLossPrice,
-  calculateTakeProfitPrice
-} from "./risk.mjs";
+import { calculateAtrInitialStopLoss } from "./risk.mjs";
 
 export const LIVE_INSTRUMENT_RULES = Object.freeze({
-  EURUSD: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  GBPUSD: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  USDJPY: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  USDCHF: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  AUDUSD: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  USDCAD: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  NZDUSD: { timeframe: "M5", maxPositions: 5, volume: "0.01" },
-  XAUUSD: { timeframe: "M1", maxPositions: 1, volume: "0.01" },
+  EURUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  GBPUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  USDJPY: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  USDCHF: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  AUDUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  USDCAD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  NZDUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  XAUUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
   BTCUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" }
 });
 
@@ -28,12 +25,8 @@ function positionSide(position) {
 }
 
 export function chooseTrendDirection(analysis) {
-  const fast = Number(analysis?.ema9);
-  const slow = Number(analysis?.ema21);
-  const momentum = Number(analysis?.rsi);
-  if (![fast, slow, momentum].every(Number.isFinite)) return null;
-  if (fast > slow && momentum > 50 && momentum < 75) return "buy";
-  if (fast < slow && momentum < 50 && momentum > 25) return "sell";
+  if (analysis?.signal === "BUY") return "buy";
+  if (analysis?.signal === "SELL") return "sell";
   return null;
 }
 
@@ -51,7 +44,11 @@ export function buildLiveEntryPlan({
   lossStreak = 0,
   entryLocked = false,
   pendingOperation = false,
-  globalMaxPositions = 10
+  globalMaxPositions = 10,
+  equity = null,
+  newsClear = false,
+  dailyLossPercent = null,
+  portfolioOpenRiskPercent = null
 }) {
   const symbol = String(instrument || "").toUpperCase();
   const rule = LIVE_INSTRUMENT_RULES[symbol];
@@ -74,7 +71,15 @@ export function buildLiveEntryPlan({
   if (!validPrice(bid) || !validPrice(ask) || Number(ask) < Number(bid)) return { allowed: false, reason: "A valid live bid/ask quote is required.", orders: [] };
 
   const side = chooseTrendDirection(analysis);
-  if (!side) return { allowed: false, reason: "No confirmed EMA 9/21 and RSI trend direction.", orders: [] };
+  if (!side) return { allowed: false, reason: analysis?.reason || "No qualified multi-timeframe signal.", orders: [] };
+  if (newsClear !== true) return { allowed: false, reason: "New entries blocked: a verified economic-news clearance feed is not connected.", orders: [] };
+  if (dailyLossPercent === null || !Number.isFinite(Number(dailyLossPercent))) return { allowed: false, reason: "New entries blocked: daily equity drawdown is not verified.", orders: [] };
+  if (Number(dailyLossPercent) >= 3) return { allowed: false, reason: "Daily loss limit of 3% reached.", orders: [] };
+  if (portfolioOpenRiskPercent === null || !Number.isFinite(Number(portfolioOpenRiskPercent))) return { allowed: false, reason: "New entries blocked: total open portfolio risk is not verified.", orders: [] };
+  if (Number(portfolioOpenRiskPercent) >= 2) return { allowed: false, reason: "Portfolio open-risk limit of 2% reached.", orders: [] };
+  if (!validPrice(analysis?.atr)) return { allowed: false, reason: "M5 ATR is unavailable; no protective stop can be calculated.", orders: [] };
+  const spread = Number(ask) - Number(bid);
+  if (spread > Number(analysis.atr) * 0.1) return { allowed: false, reason: "Spread exceeds the instrument's volatility-adjusted limit.", orders: [] };
 
   const sameSymbol = positions.filter(p => String(p.instrument || p.symbol || "").toUpperCase() === symbol);
   const sides = new Set(sameSymbol.map(positionSide).filter(Boolean));
@@ -86,13 +91,9 @@ export function buildLiveEntryPlan({
   if (sameSymbol.length >= rule.maxPositions) return { allowed: false, reason: "The maximum simultaneous position limit has been reached.", orders: [] };
   if (globalRemaining <= 0) return { allowed: false, reason: "The account-wide limit of 10 open positions has been reached.", orders: [] };
 
-  const stop = calculateStopLossPrice({
-    instrument: symbol, side, volume: rule.volume, accountCurrency,
-    conditions, bid: Number(bid), ask: Number(ask)
-  });
-  const target = calculateTakeProfitPrice({
-    instrument: symbol, side, volume: rule.volume, accountCurrency,
-    conditions, bid: Number(bid), ask: Number(ask)
+  const entryPrice = side === "buy" ? Number(ask) : Number(bid);
+  const stop = calculateAtrInitialStopLoss({
+    side, entryPrice, atr: Number(analysis.atr), conditions, multiplier: 1.5
   });
 
   const count = Math.min(rule.maxPositions - sameSymbol.length, globalRemaining);
@@ -101,13 +102,13 @@ export function buildLiveEntryPlan({
     side,
     volume: rule.volume,
     stop_loss_price: stop.stopLossPrice,
-    take_profit_price: target.takeProfitPrice,
-    configuredMaxLossUsd: stop.riskUsd,
-    configuredProfitTargetUsd: target.targetUsd
+    take_profit_price: null,
+    initialRiskDistance: stop.distance,
+    stopMethod: "M5 ATR x 1.5"
   }));
   return {
     allowed: orders.length > 0,
-    reason: orders.length ? "Trend and protective price levels validated." : "No additional positions are required.",
+    reason: orders.length ? "TREND_PULLBACK_MOMENTUM signal and initial ATR stop validated." : "No additional positions are required.",
     timeframe: rule.timeframe,
     maxPositions: rule.maxPositions,
     globalMaxPositions: Math.floor(Number(globalMaxPositions)),
