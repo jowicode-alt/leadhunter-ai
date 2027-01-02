@@ -57,7 +57,7 @@ test("aligned M1 momentum can trigger an entry without requiring a breakout cand
       high:close+0.0001,low:close-0.0001,close};
   });
   const entry=flat(30,0.000001);
-  entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00003,high:1.00012,low:0.99998,close:1.00002};
+  entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00000,high:1.00008,low:0.99998,close:1.00002};
   entry.push({time:new Date().toISOString(),open:1.00002,high:1.00004,low:1.00000,close:1.00002});
   const result=analyzeMultiTimeframe({trendCandles:flat(200,0.00001),setupCandles:flat(50,0.00001),entryCandles:entry});
   assert.ok(Array.isArray(result.candlePatterns));
