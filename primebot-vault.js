@@ -233,8 +233,8 @@ export class PrimeBotVault {
     };
   }
 
-  async runLiveExecutionCycle(credentials) {
-    const instrument = String(await this.ctx.storage.get("engine-instrument") || "").toUpperCase();
+  async runLiveExecutionCycle(credentials, requestedInstrument = null) {
+    const instrument = String(requestedInstrument || await this.ctx.storage.get("engine-instrument") || "").toUpperCase();
     if (!instrument) throw new Error("No instrument is selected for automated trading.");
     const accountId = credentials.accountId;
     const privateKey = await importExnessPrivateKey(credentials.privateKey);
@@ -356,7 +356,19 @@ export class PrimeBotVault {
     const [trendCandles, setupCandles, entryCandles] = await Promise.all([
       fetchCandles("M15"), fetchCandles("M5"), fetchCandles("M1")
     ]);
-    const analysis = analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles });
+    let analysis = null;
+    let analysisError = null;
+    try {
+      analysis = analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles });
+    } catch (error) {
+      analysisError = error.message || "Multi-timeframe entry analysis unavailable.";
+    }
+    // Position protection is independent of entry-signal availability.
+    let managementAtr = analysis?.atr ?? null;
+    if (!managementAtr) {
+      try { managementAtr = analyzeCandles(setupCandles, "M5").atr; }
+      catch { managementAtr = null; }
+    }
     const timeframe = "M15/M5/M1";
     const quoteFrom = new Date(Date.now() - 120000).toISOString();
     const quotePath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
@@ -413,7 +425,7 @@ export class PrimeBotVault {
         Math.abs(Number(position.swap || 0)) + Math.abs(Number(position.storage_fee || 0)));
       const trail = calculateRBasedTrailingStopPrice({
         side, entryPrice: entry, marketPrice: market, currentStop: position.stopLossPrice,
-        initialRiskDistance: initialRisk, atr: analysis.atr, costsUsd,
+        initialRiskDistance: initialRisk, atr: managementAtr, costsUsd,
         volume: position.volume, conditions, accountCurrency
       });
       state.bestPrice = bestPrice;
@@ -539,9 +551,9 @@ export class PrimeBotVault {
 
     await this.ctx.storage.put("monitor-snapshot", { ...snapshot, monitoredAt: Date.now() });
     await this.ctx.storage.put("engine-last-cycle", {
-      at: new Date().toISOString(), instrument, timeframe, signal: analysis.signal,
-      trend: analysis.ema9 > analysis.ema21 && analysis.rsi > 50 ? "BUY" :
-        analysis.ema9 < analysis.ema21 && analysis.rsi < 50 ? "SELL" : "WAIT",
+      at: new Date().toISOString(), instrument, timeframe, signal: analysis?.signal || "WAIT",
+      analysisError,
+      trend: analysis?.signal || "WAIT",
       openPositions: snapshot.openPositions.filter(p => p.instrument === instrument).length,
       managedPositions: managedIds.length, planReason: plan.reason
     });
@@ -889,8 +901,12 @@ export class PrimeBotVault {
         const results = [];
         for (const instrument of instruments) {
           if (await this.ctx.storage.get("bot-state") !== "trading") break;
-          const result = await this.runLiveExecutionCycle(credentials, instrument);
-          results.push({ instrument: result.instrument, signal: result.analysis.signal, positions: result.openPositions.length });
+          try {
+            const result = await this.runLiveExecutionCycle(credentials, instrument);
+            results.push({ instrument: result.instrument, signal: result.analysis?.signal || "WAIT", positions: result.openPositions.length, planReason: result.plan?.reason || null });
+          } catch (error) {
+            results.push({ instrument, signal: "ERROR", error: error.message || "Instrument cycle failed." });
+          }
         }
         await this.ctx.storage.put("engine-last-result", {
           at: new Date().toISOString(), scannedInstruments: results.length, results
