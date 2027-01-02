@@ -279,38 +279,42 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const sweptHigh = last.high > priorHigh && last.close <= priorHigh;
   const sweptLow = last.low < priorLow && last.close >= priorLow;
   const fakeout = sweptHigh ? "BEAR_TRAP_OR_UPSIDE_FAKEOUT" : sweptLow ? "BULL_TRAP_OR_DOWNSIDE_FAKEOUT" : null;
-  const rangeExpansion = averageRange > 0 && range >= averageRange * 1.35;
-  const bodyExpansion = averageBody > 0 && body >= averageBody * 1.25;
   const breakoutUp = last.close > priorHigh;
   const breakoutDown = last.close < priorLow;
+  const entryFast = emaSeries(entry.map(c => c.close), 9).at(-1);
+  const entrySlow = emaSeries(entry.map(c => c.close), 21).at(-1);
   const upTrend = trend50 > trend200 && setup20 > setup50;
   const downTrend = trend50 < trend200 && setup20 < setup50;
+  const setupBullish = setup20 > setup50;
+  const setupBearish = setup20 < setup50;
   const bullishPattern = candlePatterns.some(p => ["BULLISH_ENGULFING","HAMMER","BULLISH_MARUBOZU","INSIDE_BAR_BULLISH_BREAKOUT","MORNING_STAR","THREE_WHITE_SOLDIERS_CANDIDATE"].includes(p));
   const bearishPattern = candlePatterns.some(p => ["BEARISH_ENGULFING","SHOOTING_STAR","BEARISH_MARUBOZU","INSIDE_BAR_BEARISH_BREAKDOWN","EVENING_STAR","THREE_BLACK_CROWS_CANDIDATE"].includes(p));
   const bullishStructure = structure === "BULLISH_HH_HL";
   const bearishStructure = structure === "BEARISH_LH_LL";
+  const bullishBias = upTrend || (trend50 > trend200 && setupBullish);
+  const bearishBias = downTrend || (trend50 < trend200 && setupBearish);
+  const bullishMomentum = entryFast > entrySlow && rsi >= 51 && (bullish || bullishPattern || bullishStructure);
+  const bearishMomentum = entryFast < entrySlow && rsi <= 49 && (bearish || bearishPattern || bearishStructure);
   let signal = "WAIT";
-  let reason = "Waiting for a strong directional impulse and breakout on the selected pair.";
+  let reason = "Waiting for M1 momentum to align with the higher-timeframe direction.";
   if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
   else if (range > atr * 3) reason = "Abnormal volatility expansion; entries paused.";
-  else if (fakeout) reason = "Fakeout detected (" + fakeout + "); waiting for confirmed reversal or fresh breakout.";
-  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp &&
-      rsi >= 52 && rsi <= 100 && (bullishPattern || bullishStructure)) {
+  else if (fakeout) reason = "Fakeout detected (" + fakeout + "); waiting for the next confirmed momentum move.";
+  else if (bullishBias && bullishMomentum) {
     signal = "BUY";
-    reason = "Bullish impulse breakout confirmed by M15/M5 trend and M1 candle/structure pattern.";
-  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown &&
-      rsi >= 0 && rsi <= 48 && (bearishPattern || bearishStructure)) {
+    reason = "M1 bullish momentum aligned with the M15/M5 trend.";
+  } else if (bearishBias && bearishMomentum) {
     signal = "SELL";
-    reason = "Bearish impulse breakdown confirmed by M15/M5 trend and M1 candle/structure pattern.";
+    reason = "M1 bearish momentum aligned with the M15/M5 trend.";
   } else if (breakoutUp || breakoutDown) {
-    reason = "Breakout lacks candle/market-structure confirmation or multi-timeframe alignment.";
+    reason = "Breakout detected; waiting for M1 momentum and higher-timeframe alignment.";
   }
   return {
     signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
     candlePatterns, chartPatterns, reversalPatterns, marketStructure: structure, fakeout,
     trendEma50: round(trend50), trendEma200: round(trend200),
     setupEma20: round(setup20), setupEma50: round(setup50),
-    adx: round(adx), rsi: round(rsi), atr: round(atr),
+    adx: round(adx), rsi: round(rsi), atr: round(atr), entryEma9: round(entryFast), entryEma21: round(entrySlow),
     setupClose: round(setup.at(-1).close), entryClose: round(last.close),
     impulseRange: round(range), averageRange: round(averageRange),
     impulseBody: round(body), averageBody: round(averageBody),
