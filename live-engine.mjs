@@ -76,6 +76,11 @@ export function buildLiveEntryPlan({
 
   const side = chooseTrendDirection(analysis);
   if (!side) return { allowed: false, reason: analysis?.reason || "M1 EMA9/EMA21 and RSI14 have not aligned.", orders: [] };
+  if (newsClear !== true) return { allowed: false, reason: "New entries blocked by the economic-news filter.", orders: [] };
+  if (dailyLossPercent === null || !Number.isFinite(Number(dailyLossPercent))) return { allowed: false, reason: "Daily loss protection is not verified.", orders: [] };
+  if (Number(dailyLossPercent) >= 3) return { allowed: false, reason: "Daily loss limit of 3% reached.", orders: [] };
+  if (portfolioOpenRiskPercent === null || !Number.isFinite(Number(portfolioOpenRiskPercent))) return { allowed: false, reason: "Portfolio open-risk protection is not verified.", orders: [] };
+  if (Number(portfolioOpenRiskPercent) >= 2) return { allowed: false, reason: "Portfolio open-risk limit of 2% reached.", orders: [] };
   if (!validPrice(analysis?.atr)) return { allowed: false, reason: "M1 ATR is unavailable; no protective stop can be calculated.", orders: [] };
 
   const sameSymbol = positions.filter(p => String(p.instrument || p.symbol || "").toUpperCase() === symbol);
