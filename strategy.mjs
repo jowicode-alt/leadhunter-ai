@@ -135,7 +135,7 @@ function normalizedCompleted(raw, minimum = 35, includeCurrent = false) {
     close: Number(c.bid?.close ?? c.close)
   }));
   if (rows.length < minimum || rows.some(c => ![c.open,c.high,c.low,c.close].every(Number.isFinite))) {
-    throw new Error("Insufficient valid completed candles for the M15/M5/M1 strategy.");
+    throw new Error("Insufficient valid M1 entry candles for the entry-timeframe strategy.");
   }
   return rows;
 }
