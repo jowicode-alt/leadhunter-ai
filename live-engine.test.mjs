@@ -7,7 +7,7 @@ const fx = {
   base_currency: "EUR", quote_currency: "USD", calc_mode: "forex",
   volume_min: "0.01", volume_max: "100", volume_step: "0.01"
 };
-const analysis = { signal: "BUY", atr: 0.003, reason: "TREND_PULLBACK_MOMENTUM confirmed" };
+const analysis = { signal: "BUY", entryEma9: 1.101, entryEma21: 1.100, rsi: 60, atr: 0.003, reason: "EMA9/EMA21 + RSI14 scalping signal" };
 const base = {
   instrument: "EURUSD", analysis, positions: [],
   accountCurrency: "USD", accountTradeMode: "full", accountStatus: "active",
@@ -30,7 +30,7 @@ test("restored scalping direction uses M1 EMA9/EMA21 and RSI14 bands", () => {
   assert.equal(chooseTrendDirection({ entryEma9: 1.1, entryEma21: 1.2, rsi: 24 }), null);
 });
 
-test("entry plan opens one 0.01-lot position per impulse with broker SL and no TP", () => {
+test("entry plan opens one 0.01-lot scalping position with broker SL and no TP", () => {
   const plan = buildLiveEntryPlan(base);
   assert.equal(plan.allowed, true);
   assert.equal(plan.timeframe, "M1");
