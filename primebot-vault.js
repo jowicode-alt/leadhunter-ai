@@ -157,6 +157,86 @@ export function normalizeBrokerSnapshot(snapshot) {
   };
 }
 
+const NEWS_FEED_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
+const NEWS_CACHE_MS = 60 * 60 * 1000;
+const NEWS_BEFORE_MS = 30 * 60 * 1000;
+const NEWS_AFTER_MS = 15 * 60 * 1000;
+
+async function economicCalendar(storage) {
+  const cached = await storage.get("engine-news-calendar");
+  if (cached?.events?.length && cached.fetchedAt + NEWS_CACHE_MS > Date.now()) {
+    return { events: cached.events, fetchedAt: cached.fetchedAt, cached: true };
+  }
+  const response = await fetch(NEWS_FEED_URL, {
+    headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error("Economic calendar unavailable (HTTP " + response.status + "). New entries remain blocked.");
+  const data = await response.json();
+  if (!Array.isArray(data) || !data.length) throw new Error("Economic calendar returned no events. New entries remain blocked.");
+  const events = data.map(event => ({
+    title: String(event.title || ""),
+    currency: String(event.country || event.currency || "").toUpperCase(),
+    impact: String(event.impact || "").toLowerCase(),
+    at: Date.parse(event.date || event.datetime || "")
+  })).filter(event => event.title && /^[A-Z]{3}$/.test(event.currency) &&
+    ["high","medium","low","holiday"].includes(event.impact) && Number.isFinite(event.at));
+  if (!events.length) throw new Error("Economic calendar data could not be validated. New entries remain blocked.");
+  const fetchedAt = Date.now();
+  await storage.put("engine-news-calendar", { events, fetchedAt });
+  return { events, fetchedAt, cached: false };
+}
+
+function economicNewsStatus(instrument, events, now = Date.now()) {
+  const symbol = String(instrument || "").toUpperCase();
+  const currencies = symbol.length === 6
+    ? [symbol.slice(0,3), symbol.slice(3,6)]
+    : ["USD"];
+  const blocked = events.filter(event => currencies.includes(event.currency) &&
+    (event.impact === "high" || event.impact === "medium") &&
+    now >= event.at - NEWS_BEFORE_MS && now <= event.at + NEWS_AFTER_MS);
+  return {
+    clear: blocked.length === 0,
+    blockedEvents: blocked.map(event => ({ title: event.title, currency: event.currency, impact: event.impact, at: new Date(event.at).toISOString() }))
+  };
+}
+
+async function calculatePortfolioOpenRisk({ positions, accountCurrency, equity, currentInstrument, currentConditions, host, accountId, apiKey, privateKey, storage }) {
+  if (String(accountCurrency).toUpperCase() !== "USD" || !Number.isFinite(equity) || equity <= 0) return null;
+  let totalRiskUsd = 0;
+  const cache = await storage.get("engine-risk-conditions-cache") || {};
+  for (const position of positions) {
+    const side = String(position.direction || "").toLowerCase();
+    const entry = Number(position.openPrice);
+    const stop = Number(position.stopLossPrice);
+    const lots = Number(position.volume);
+    if (!["buy","sell"].includes(side) || !Number.isFinite(entry) || entry <= 0 ||
+        !Number.isFinite(stop) || stop <= 0 || !Number.isFinite(lots) || lots <= 0) return null;
+    const symbol = String(position.instrument || "").toUpperCase();
+    let conditions = symbol === currentInstrument ? currentConditions : cache[symbol]?.value;
+    if (!conditions) {
+      const path = "/v1/configuration/accounts/" + encodeURIComponent(accountId) +
+        "/instruments/" + encodeURIComponent(symbol) + "/conditions";
+      conditions = await readExness(host, path, apiKey, privateKey);
+      cache[symbol] = { value: conditions, fetchedAt: Date.now() };
+    }
+    const contract = Number(conditions.contract_size);
+    const quote = String(conditions.quote_currency || "").toUpperCase();
+    const base = String(conditions.base_currency || "").toUpperCase();
+    let quoteToUsd = 1;
+    if (quote !== "USD") {
+      if (base !== "USD" || !["JPY","CHF","CAD"].includes(quote)) return null;
+      const conversionPrice = Number(position.currentPrice || entry);
+      if (!Number.isFinite(conversionPrice) || conversionPrice <= 0) return null;
+      quoteToUsd = 1 / conversionPrice;
+    }
+    if (!Number.isFinite(contract) || contract <= 0) return null;
+    totalRiskUsd += Math.abs(entry - stop) * lots * contract * quoteToUsd;
+    totalRiskUsd += Math.abs(Number(position.commission || 0)) + Math.abs(Number(position.swap || 0));
+  }
+  await storage.put("engine-risk-conditions-cache", cache);
+  return totalRiskUsd / equity * 100;
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -258,6 +338,16 @@ export class PrimeBotVault {
     let snapshot = normalizeBrokerSnapshot(snapshotRaw);
     const currentPositions = snapshot.openPositions;
     let managedIds = await this.ctx.storage.get("engine-position-ids") || [];
+    const equity = Number(snapshot.accountState?.equity);
+    const utcDay = new Date().toISOString().slice(0,10);
+    let dailyBaseline = await this.ctx.storage.get("engine-daily-equity-baseline");
+    if (!dailyBaseline || dailyBaseline.day !== utcDay) {
+      if (!Number.isFinite(equity) || equity <= 0) throw new Error("Verified account equity is unavailable; daily loss protection blocks new entries.");
+      dailyBaseline = { day: utcDay, equity, recordedAt: new Date().toISOString() };
+      await this.ctx.storage.put("engine-daily-equity-baseline", dailyBaseline);
+    }
+    const dailyLossPercent = Number.isFinite(equity) && dailyBaseline.equity > 0
+      ? Math.max(0, (dailyBaseline.equity - equity) / dailyBaseline.equity * 100) : null;
     const pending = await this.ctx.storage.get("engine-pending-operation");
 
     if (pending) {
@@ -483,6 +573,26 @@ export class PrimeBotVault {
     await this.ctx.storage.put("engine-trailing-peaks", peaks);
     await this.ctx.storage.put("engine-trailing-status", trailingStates);
 
+    let newsClear = false;
+    let newsBlockedEvents = [];
+    let newsError = null;
+    try {
+      const calendar = await economicCalendar(this.ctx.storage);
+      const news = economicNewsStatus(instrument, calendar.events);
+      newsClear = news.clear;
+      newsBlockedEvents = news.blockedEvents;
+    } catch (error) {
+      newsError = error.message || "Economic calendar unavailable.";
+    }
+    let portfolioOpenRiskPercent = null;
+    try {
+      portfolioOpenRiskPercent = await calculatePortfolioOpenRisk({
+        positions: snapshot.openPositions, accountCurrency, equity, currentInstrument: instrument,
+        currentConditions: conditions, host, accountId, apiKey: credentials.apiKey,
+        privateKey, storage: this.ctx.storage
+      });
+    } catch { portfolioOpenRiskPercent = null; }
+
     const plan = buildLiveEntryPlan({
       instrument, analysis, positions: snapshot.openPositions,
       accountCurrency, accountTradeMode: account.trade_mode,
@@ -490,7 +600,7 @@ export class PrimeBotVault {
       conditions, bid: quote.bid, ask: quote.ask,
       lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
       entryLocked: locked, pendingOperation: false, globalMaxPositions: 10,
-      newsClear: false, dailyLossPercent: null, portfolioOpenRiskPercent: null
+      newsClear, dailyLossPercent, portfolioOpenRiskPercent
     });
 
     if (plan.allowed && plan.orders.length) {
@@ -555,7 +665,8 @@ export class PrimeBotVault {
       analysisError,
       trend: analysis?.signal || "WAIT",
       openPositions: snapshot.openPositions.filter(p => p.instrument === instrument).length,
-      managedPositions: managedIds.length, planReason: plan.reason
+      managedPositions: managedIds.length, planReason: plan.reason, dailyLossPercent,
+      portfolioOpenRiskPercent, newsClear, newsBlockedEvents, newsError
     });
     await this.ctx.storage.delete("engine-last-error");
     return { instrument, analysis, quote, plan, openPositions: snapshot.openPositions };
