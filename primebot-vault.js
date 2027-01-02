@@ -379,13 +379,16 @@ export class PrimeBotVault {
 
     const liveManagedIds = new Set(managedIds);
     const peaks = await this.ctx.storage.get("engine-trailing-peaks") || {};
+    const trailingStates = await this.ctx.storage.get("engine-trailing-status") || {};
     let trailingUpdated = false;
     for (const position of snapshot.openPositions) {
       if (trailingUpdated || !liveManagedIds.has(position.positionId) || position.instrument !== instrument) continue;
       const side = String(position.direction || "").toLowerCase();
-      if (!["buy", "sell"].includes(side)) continue;
+      const state = { positionId: position.positionId, instrument, side, active: false, status: "waiting-for-profit-threshold", stopLossPrice: position.stopLossPrice ?? null, checkedAt: new Date().toISOString() };
+      trailingStates[position.positionId] = state;
+      if (!["buy", "sell"].includes(side)) { state.status = "unsupported-position-side"; continue; }
       const entry = Number(position.openPrice);
-      if (!Number.isFinite(entry) || entry <= 0) continue;
+      if (!Number.isFinite(entry) || entry <= 0) { state.status = "missing-entry-price"; continue; }
       const market = side === "buy" ? quote.bid : quote.ask;
       const priorPeak = Number(peaks[position.positionId]);
       const bestPrice = side === "buy"
@@ -396,15 +399,18 @@ export class PrimeBotVault {
         instrument, side, volume: position.volume, accountCurrency, conditions,
         openPrice: entry, bestPrice, bid: quote.bid, ask: quote.ask
       });
-      if (!trail.active) continue;
+      state.bestPrice = bestPrice;
+      if (!trail.active) { state.status = trail.reason || "waiting-for-profit-threshold"; continue; }
+      state.active = true;
       const linked = snapshot.orders.find(order => order.orderType === "sltp" &&
         order.state === "placed" && order.positionId === position.positionId && order.orderId);
-      if (!linked) continue; // Keep the original broker-side protection; never guess an order ID.
+      if (!linked) { state.status = "skipped-no-linked-broker-stop-order"; continue; } // Keep original broker protection.
       const oldStop = Number(linked.stopLossPrice ?? position.stopLossPrice);
       const nextStop = Number(trail.stopLossPrice);
       const improves = Number.isFinite(oldStop) && oldStop > 0 &&
         (side === "buy" ? nextStop > oldStop : nextStop < oldStop);
-      if (!improves) continue;
+      if (!improves) { state.status = "active-no-improvement"; continue; }
+      state.status = "update-requested";
       const ack = await mutateExness(host, "PATCH", basePath + "/orders/" + encodeURIComponent(linked.orderId),
         credentials.apiKey, privateKey, { stop_loss_price: trail.stopLossPrice }, "primebot-trail-" + crypto.randomUUID());
       const operationId = String(ack.operation_id || "");
@@ -422,18 +428,26 @@ export class PrimeBotVault {
           o.positionId === position.positionId && Number(o.stopLossPrice) === nextStop);
         if (!confirmed) throw new Error("Exness confirmed a trailing-stop update but the broker snapshot has not reflected it yet.");
         snapshot = refreshed;
+        state.status = "active-confirmed";
+        state.stopLossPrice = trail.stopLossPrice;
+        state.confirmedAt = new Date().toISOString();
         await this.ctx.storage.delete("engine-trailing-pending");
       } else if (opStatus === "rejected" || opStatus === "failed") {
+        state.status = "update-rejected";
+        state.error = String(op.error_message || op.error_code || "no reason supplied");
         await this.ctx.storage.delete("engine-trailing-pending");
         throw new Error("Exness " + opStatus + " the trailing-stop update: " + String(op.error_message || op.error_code || "no reason supplied"));
       } else {
+        state.status = "update-pending-confirmation";
         throw new Error("Exness accepted the trailing-stop update; confirmation is pending and duplicate updates are blocked.");
       }
       trailingUpdated = true;
     }
     const remainingPeakIds = new Set(snapshot.openPositions.filter(p => liveManagedIds.has(p.positionId)).map(p => p.positionId));
     for (const id of Object.keys(peaks)) if (!remainingPeakIds.has(id)) delete peaks[id];
+    for (const id of Object.keys(trailingStates)) if (!remainingPeakIds.has(id)) delete trailingStates[id];
     await this.ctx.storage.put("engine-trailing-peaks", peaks);
+    await this.ctx.storage.put("engine-trailing-status", trailingStates);
 
     const plan = buildLiveEntryPlan({
       instrument, analysis, positions: snapshot.openPositions,
