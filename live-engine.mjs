@@ -77,7 +77,7 @@ export function buildLiveEntryPlan({
   if (Number(dailyLossPercent) >= 3) return { allowed: false, reason: "Daily loss limit of 3% reached.", orders: [] };
   if (portfolioOpenRiskPercent === null || !Number.isFinite(Number(portfolioOpenRiskPercent))) return { allowed: false, reason: "New entries blocked: total open portfolio risk is not verified.", orders: [] };
   if (Number(portfolioOpenRiskPercent) >= 2) return { allowed: false, reason: "Portfolio open-risk limit of 2% reached.", orders: [] };
-  if (!validPrice(analysis?.atr)) return { allowed: false, reason: "M5 ATR is unavailable; no protective stop can be calculated.", orders: [] };
+  if (!validPrice(analysis?.atr)) return { allowed: false, reason: "M1 ATR is unavailable; no protective stop can be calculated.", orders: [] };
   const spread = Number(ask) - Number(bid);
   if (spread > Number(analysis.atr) * 0.1) return { allowed: false, reason: "Spread exceeds the instrument's volatility-adjusted limit.", orders: [] };
 
@@ -104,7 +104,7 @@ export function buildLiveEntryPlan({
     stop_loss_price: stop.stopLossPrice,
     take_profit_price: null,
     initialRiskDistance: stop.distance,
-    stopMethod: "M5 ATR x 1.5"
+    stopMethod: "M1 ATR x 1.5"
   }));
   return {
     allowed: orders.length > 0,
