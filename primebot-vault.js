@@ -507,7 +507,7 @@ export class PrimeBotVault {
     const trailingStates = await this.ctx.storage.get("engine-trailing-status") || {};
     let trailingUpdated = false;
     for (const position of snapshot.openPositions) {
-      if (trailingUpdated || !liveManagedIds.has(position.positionId) || position.instrument !== instrument) continue;
+      if (!liveManagedIds.has(position.positionId) || position.instrument !== instrument) continue;
       const side = String(position.direction || "").toLowerCase();
       const state = { positionId: position.positionId, instrument, side, active: false, status: "waiting-for-profit-threshold", stopLossPrice: position.stopLossPrice ?? null, checkedAt: new Date().toISOString() };
       trailingStates[position.positionId] = state;
@@ -619,7 +619,7 @@ export class PrimeBotVault {
       accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
       conditions, bid: quote.bid, ask: quote.ask,
       lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
-      entryLocked: locked, pendingOperation: false, globalMaxPositions: 10,
+      entryLocked: locked, pendingOperation: false, globalMaxPositions: 5,
       newsClear, dailyLossPercent, portfolioOpenRiskPercent
     });
 
@@ -975,7 +975,10 @@ export class PrimeBotVault {
       let input;
       try { input = await request.json(); } catch { return json({ started: false, error: "Explicit live-trading confirmation is required." }, 400); }
       if (input.confirmLiveTrading !== true) return json({ started: false, executionEnabled: false, error: "Explicit live-trading confirmation is required." }, 403);
-      const instruments = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
+      const instrument = String(input.instrument || "").toUpperCase();
+      const allowedInstruments = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
+      if (!allowedInstruments.includes(instrument)) return json({ started: false, executionEnabled: false, error: "Select one approved instrument before starting auto trading." }, 400);
+      const instruments = [instrument];
       try {
         const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
         const snapshot = await this.readAccountSnapshot(credentials);
@@ -1017,17 +1020,17 @@ export class PrimeBotVault {
         }
         if (await this.ctx.storage.get("bot-state") === "trading") {
           return json({ started: true, executionEnabled: true, backgroundState: "trading",
-            instruments: enabledInstruments, unavailableInstruments, message: "PrimeBot is already scanning all enabled instruments." });
+            instruments: enabledInstruments, unavailableInstruments, message: "PrimeBot is already scanning the selected instrument." });
         }
         await this.ctx.storage.deleteAlarm();
-        await this.ctx.storage.put("engine-instrument", "ALL");
+        await this.ctx.storage.put("engine-instrument", instrument);
         await this.ctx.storage.put("engine-enabled-instruments", enabledInstruments);
         if (!Array.isArray(await this.ctx.storage.get("engine-position-ids"))) await this.ctx.storage.put("engine-position-ids", []);
         await this.ctx.storage.put("engine-started-at", new Date().toISOString());
         await this.ctx.storage.put("engine-last-error", null);
         await this.ctx.storage.put("bot-state", "trading");
         await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument: "ALL", instruments: enabledInstruments, unavailableInstruments, intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot is armed and scanning all Exness-enabled instruments. Disabled instruments are skipped; entries are submitted only when strategy and risk checks pass." });
+        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument: "ALL", instruments: enabledInstruments, unavailableInstruments, intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot is armed for the selected instrument. Entries are submitted only when impulse and risk checks pass." });
       } catch (error) {
         return json({ started: false, executionEnabled: false, error: error.message || "Could not start Exness auto trading." }, 409);
       }
