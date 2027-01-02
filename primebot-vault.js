@@ -7,7 +7,7 @@ import { calculateRBasedTrailingStopPrice } from "./risk.mjs";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const MONITOR_INTERVAL_MS = 60_000;
-const EXECUTION_INTERVAL_MS = 10_000;
+const EXECUTION_INTERVAL_MS = 5_000;
 
 function decodeHex(value) {
   if (typeof value !== "string" || !/^[0-9a-fA-F]{64}$/.test(value)) {
@@ -973,12 +973,9 @@ export class PrimeBotVault {
       if (!envelope) return json({ started: false, executionEnabled: false, error: "Save encrypted Exness credentials before starting auto trading." }, 409);
       if (!this.env.PRIMEBOT_ENCRYPTION_KEY) return json({ started: false, executionEnabled: false, error: "Secure background storage is not configured." }, 503);
       let input;
-      try { input = await request.json(); } catch { return json({ started: false, error: "A live-trading confirmation and instrument are required." }, 400); }
-      const instrument = String(input.instrument || "").toUpperCase();
+      try { input = await request.json(); } catch { return json({ started: false, error: "Explicit live-trading confirmation is required." }, 400); }
       if (input.confirmLiveTrading !== true) return json({ started: false, executionEnabled: false, error: "Explicit live-trading confirmation is required." }, 403);
-      if (!["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"].includes(instrument)) {
-        return json({ started: false, executionEnabled: false, error: "Select one of the nine approved Exness instruments." }, 400);
-      }
+      const instruments = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
       try {
         const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, aad);
         const snapshot = await this.readAccountSnapshot(credentials);
@@ -988,34 +985,35 @@ export class PrimeBotVault {
         const currency = String(account.settings?.currency ?? account.currency ?? "").toUpperCase();
         if (currency !== "USD") throw new Error("Auto trading requires a USD-denominated Exness account.");
         if (account.trade_mode === "trading_disabled" || account.account_status === "close_only") throw new Error("This Exness account is not permitted to open new positions.");
-        const conditions = await readExness(host, "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) +
-          "/instruments/" + encodeURIComponent(instrument) + "/conditions", credentials.apiKey, privateKey);
-        if (conditions.trade_mode === "trading_disabled") throw new Error(instrument + " is disabled for trading.");
-        if (Array.isArray(conditions.order_types) && conditions.order_types.length && !conditions.order_types.includes("market")) {
-          throw new Error("Exness does not allow market execution for " + instrument + ".");
-        }
-        const minVolume = Number(conditions.volume_min), maxVolume = Number(conditions.volume_max), stepVolume = Number(conditions.volume_step);
-        if (![minVolume, maxVolume, stepVolume].every(Number.isFinite) || stepVolume <= 0 ||
-            0.01 < minVolume || 0.01 > maxVolume ||
-            Math.abs((0.01 - minVolume) / stepVolume - Math.round((0.01 - minVolume) / stepVolume)) > 1e-8) {
-          throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+        for (const instrument of instruments) {
+          const conditions = await readExness(host, "/v1/configuration/accounts/" + encodeURIComponent(credentials.accountId) +
+            "/instruments/" + encodeURIComponent(instrument) + "/conditions", credentials.apiKey, privateKey);
+          if (conditions.trade_mode === "trading_disabled") throw new Error(instrument + " is disabled for trading.");
+          if (Array.isArray(conditions.order_types) && conditions.order_types.length && !conditions.order_types.includes("market")) {
+            throw new Error("Exness does not allow market execution for " + instrument + ".");
+          }
+          const minVolume = Number(conditions.volume_min), maxVolume = Number(conditions.volume_max), stepVolume = Number(conditions.volume_step);
+          if (![minVolume, maxVolume, stepVolume].every(Number.isFinite) || stepVolume <= 0 ||
+              0.01 < minVolume || 0.01 > maxVolume ||
+              Math.abs((0.01 - minVolume) / stepVolume - Math.round((0.01 - minVolume) / stepVolume)) > 1e-8) {
+            throw new Error("Exness does not allow the required 0.01 lot size for " + instrument + ".");
+          }
         }
         if ((await this.ctx.storage.get("entry-lock")) === true || Number(await this.ctx.storage.get("loss-streak") || 0) >= 3) {
           throw new Error("The three-loss entry lockout is active. Review the closed trades before restarting.");
         }
         if (await this.ctx.storage.get("bot-state") === "trading") {
           return json({ started: true, executionEnabled: true, backgroundState: "trading",
-            instrument: await this.ctx.storage.get("engine-instrument"),
-            message: "PrimeBot auto trading is already running." });
+            instruments, message: "PrimeBot is already scanning all nine instruments." });
         }
         await this.ctx.storage.deleteAlarm();
-        await this.ctx.storage.put("engine-instrument", instrument);
+        await this.ctx.storage.put("engine-instrument", "ALL");
         if (!Array.isArray(await this.ctx.storage.get("engine-position-ids"))) await this.ctx.storage.put("engine-position-ids", []);
-        if (!await this.ctx.storage.get("engine-started-at")) await this.ctx.storage.put("engine-started-at", new Date().toISOString());
+        await this.ctx.storage.put("engine-started-at", new Date().toISOString());
         await this.ctx.storage.put("engine-last-error", null);
         await this.ctx.storage.put("bot-state", "trading");
         await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument, timeframe: ["XAUUSD","BTCUSD"].includes(instrument) ? "M1" : "M5", intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot live execution is armed. The first cycle will validate a fresh signal and attach broker-side stop-loss and take-profit prices before any entry." });
+        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument: "ALL", instruments, intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot is armed and scanning all nine instruments. Entries are submitted only when strategy and risk checks pass." });
       } catch (error) {
         return json({ started: false, executionEnabled: false, error: error.message || "Could not start Exness auto trading." }, 409);
       }
