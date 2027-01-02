@@ -277,8 +277,9 @@ export class PrimeBotVault {
         if (status !== "confirmed") throw new Error("Exness returned an unknown operation status. New entries are blocked.");
         const refreshed = normalizeBrokerSnapshot(await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey));
         const baseline = new Set(pending.baselinePositionIds || []);
+        const pendingInstrument = String(pending.instrument || instrument).toUpperCase();
         const found = refreshed.openPositions.filter(p => !baseline.has(p.positionId) &&
-          p.instrument === instrument && p.direction === pending.side && p.volume === "0.01");
+          p.instrument === pendingInstrument && p.direction === pending.side && p.volume === "0.01");
         if (!found.length) throw new Error("Exness confirmed the operation but the new position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
         managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
         await this.ctx.storage.put("engine-position-ids", managedIds);
@@ -455,7 +456,7 @@ export class PrimeBotVault {
       accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
       conditions, bid: quote.bid, ask: quote.ask,
       lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
-      entryLocked: locked, pendingOperation: false
+      entryLocked: locked, pendingOperation: false, globalMaxPositions: 10
     });
 
     if (plan.allowed && plan.orders.length) {
@@ -886,6 +887,12 @@ export class PrimeBotVault {
       }
     } finally {
       if (["monitoring", "trading"].includes(await this.ctx.storage.get("bot-state"))) {
+        if (await this.ctx.storage.get("bot-state") === "trading" && !(await this.ctx.storage.get("engine-pending-operation"))) {
+          const rotation = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
+          const current = String(await this.ctx.storage.get("engine-instrument") || "").toUpperCase();
+          const index = rotation.indexOf(current);
+          await this.ctx.storage.put("engine-instrument", rotation[(index + 1 + rotation.length) % rotation.length]);
+        }
         await this.ctx.storage.setAlarm(Date.now() + nextDelay);
       }
     }
