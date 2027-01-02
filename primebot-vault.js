@@ -1030,7 +1030,7 @@ export class PrimeBotVault {
         await this.ctx.storage.put("engine-last-error", null);
         await this.ctx.storage.put("bot-state", "trading");
         await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument: "ALL", instruments: enabledInstruments, unavailableInstruments, intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot is armed for the selected instrument. Entries are submitted only when impulse and risk checks pass." });
+        return json({ started: true, executionEnabled: true, backgroundState: "trading", instrument, instruments: enabledInstruments, unavailableInstruments, intervalMs: EXECUTION_INTERVAL_MS, snapshot, message: "PrimeBot is armed for the selected instrument. Entries are submitted only when impulse and risk checks pass." });
       } catch (error) {
         return json({ started: false, executionEnabled: false, error: error.message || "Could not start Exness auto trading." }, 409);
       }
