@@ -115,7 +115,7 @@ function rsiSeries(values, period = 14) {
 }
 
 function normalizedCandleTime(value) {
-  if (typeof value === "number" || (typeof value === "string" && /^\\d+(?:\\.\\d+)?$/.test(value))) {
+  if (typeof value === "number" || (typeof value === "string" && /^\d+(?:\\.\d+)?$/.test(value))) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return null;
     return numeric < 1e12 ? numeric * 1000 : numeric;
