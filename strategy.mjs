@@ -114,6 +114,16 @@ function rsiSeries(values, period = 14) {
   return out;
 }
 
+function normalizedCandleTime(value) {
+  if (typeof value === "number" || (typeof value === "string" && /^\\d+(?:\\.\\d+)?$/.test(value))) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return null;
+    return numeric < 1e12 ? numeric * 1000 : numeric;
+  }
+  const parsed = Date.parse(value || "");
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function normalizedCompleted(raw, minimum = 35) {
   if (!Array.isArray(raw)) throw new Error("Exness returned an invalid multi-timeframe candle list.");
   const rows = raw.slice(0, -1).map(c => ({
@@ -183,7 +193,7 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const bullish = last.close > last.open && last.close > prior.high;
   const bearish = last.close < last.open && last.close < prior.low;
   const latestSetupRange = setup.at(-1).high - setup.at(-1).low;
-  const entryTime = Date.parse(last.time || "");
+  const entryTime = normalizedCandleTime(last.time);
   const entryDataFresh = Number.isFinite(entryTime) && entryTime <= Date.now() + 5000 && Date.now() - entryTime <= 180000;
   const volatilityNormal = latestSetupRange <= atr * 3;
   let signal = "WAIT", reason = "Multi-timeframe conditions are not all satisfied.";
