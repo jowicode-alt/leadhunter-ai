@@ -182,10 +182,16 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const pulledBack = pullbackDistance <= atr*0.35;
   const bullish = last.close > last.open && last.close > prior.high;
   const bearish = last.close < last.open && last.close < prior.low;
+  const latestSetupRange = setup.at(-1).high - setup.at(-1).low;
+  const entryTime = Date.parse(last.time || "");
+  const entryDataFresh = Number.isFinite(entryTime) && entryTime <= Date.now() + 5000 && Date.now() - entryTime <= 180000;
+  const volatilityNormal = latestSetupRange <= atr * 3;
   let signal = "WAIT", reason = "Multi-timeframe conditions are not all satisfied.";
-  if(t50>t200 && s20>s50 && adx>=20 && pulledBack && bullish && rsi>50 && rsi<75) {
+  if (!entryDataFresh) reason = "Latest completed M1 candle is stale or has no valid timestamp.";
+  else if (!volatilityNormal) reason = "Abnormal M5 candle range; new entries are paused.";
+  if(entryDataFresh && volatilityNormal && t50>t200 && s20>s50 && adx>=20 && pulledBack && bullish && rsi>50 && rsi<75) {
     signal="BUY"; reason="M15 uptrend, M5 pullback and ADX confirmation, M1 bullish close and RSI confirmation.";
-  } else if(t50<t200 && s20<s50 && adx>=20 && pulledBack && bearish && rsi<50 && rsi>25) {
+  } else if(entryDataFresh && volatilityNormal && t50<t200 && s20<s50 && adx>=20 && pulledBack && bearish && rsi<50 && rsi>25) {
     signal="SELL"; reason="M15 downtrend, M5 pullback and ADX confirmation, M1 bearish close and RSI confirmation.";
   }
   return {
