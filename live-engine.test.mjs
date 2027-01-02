@@ -15,9 +15,11 @@ const base = {
   newsClear: true, dailyLossPercent: 0.5, portfolioOpenRiskPercent: 1
 };
 
-test("all nine instruments use 0.01 lots and a two-position symbol cap", () => {
+test("FX pairs allow five positions; gold one and bitcoin two", () => {
   for (const pair of ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"]) {
-    assert.deepEqual(LIVE_INSTRUMENT_RULES[pair], { timeframe: "M1", maxPositions: 2, volume: "0.01" });
+    assert.equal(LIVE_INSTRUMENT_RULES[pair].volume, "0.01");
+    assert.equal(LIVE_INSTRUMENT_RULES[pair].timeframe, "M1");
+    assert.equal(LIVE_INSTRUMENT_RULES[pair].maxPositions, pair === "XAUUSD" ? 1 : pair === "BTCUSD" ? 2 : 5);
   }
 });
 
@@ -28,19 +30,19 @@ test("direction is taken only from the confirmed multi-timeframe signal", () => 
   assert.equal(chooseTrendDirection({ ema9: 1.2, ema21: 1.1, rsi: 60 }), null);
 });
 
-test("entry plan opens no more than two 0.01-lot positions with broker SL and no TP", () => {
+test("entry plan opens one 0.01-lot position per impulse with broker SL and no TP", () => {
   const plan = buildLiveEntryPlan(base);
   assert.equal(plan.allowed, true);
   assert.equal(plan.timeframe, "M1");
-  assert.equal(plan.orders.length, 2);
+  assert.equal(plan.orders.length, 1);
   assert.ok(plan.orders.every(o => o.side === "buy" && o.volume === "0.01"));
   assert.ok(plan.orders.every(o => o.stop_loss_price && o.take_profit_price === null));
   assert.ok(plan.orders.every(o => o.initialRiskDistance > 0));
 });
 
 test("same-symbol cap, opposite exposure, pending operations and loss lockout fail closed", () => {
-  const two = Array.from({length:2},(_,i)=>({instrument:"EURUSD",direction:"buy",positionId:String(i)}));
-  assert.equal(buildLiveEntryPlan({...base,positions:two}).orders.length,0);
+  const five = Array.from({length:5},(_,i)=>({instrument:"EURUSD",direction:"buy",positionId:String(i)}));
+  assert.equal(buildLiveEntryPlan({...base,positions:five}).orders.length,0);
   assert.equal(buildLiveEntryPlan({...base,positions:[{instrument:"EURUSD",direction:"sell"}]}).allowed,false);
   assert.equal(buildLiveEntryPlan({...base,pendingOperation:true}).allowed,false);
   assert.equal(buildLiveEntryPlan({...base,lossStreak:3}).allowed,false);
@@ -64,16 +66,16 @@ test("all nine instruments use the same initial ATR stop policy without fixed ta
   for (const [instrument,conditions,bid,ask] of instruments) {
     const plan=buildLiveEntryPlan({...base,instrument,conditions,bid,ask,analysis:{...analysis,atr:instrument==="EURUSD"?0.003:instrument==="XAUUSD"?3:100}});
     assert.equal(plan.allowed,true);
-    assert.equal(plan.orders.length,2);
+    assert.equal(plan.orders.length,1);
     assert.ok(plan.orders.every(o=>o.stop_loss_price && o.take_profit_price===null));
   }
 });
 
-test("account-wide cap limits total open positions to ten", () => {
-  const nine = Array.from({length:9},(_,i)=>({instrument:i<4?"GBPUSD":"USDJPY",direction:"buy",positionId:String(i)}));
-  assert.equal(buildLiveEntryPlan({...base,positions:nine,globalMaxPositions:10}).orders.length,1);
-  const ten = [...nine,{instrument:"XAUUSD",direction:"buy",positionId:"10"}];
-  assert.equal(buildLiveEntryPlan({...base,positions:ten,globalMaxPositions:10}).orders.length,0);
+test("selected-pair capacity is capped at five total open positions", () => {
+  const four = Array.from({length:4},(_,i)=>({instrument:"EURUSD",direction:"buy",positionId:String(i)}));
+  assert.equal(buildLiveEntryPlan({...base,positions:four,globalMaxPositions:5}).orders.length,1);
+  const five = [...four,{instrument:"EURUSD",direction:"buy",positionId:"5"}];
+  assert.equal(buildLiveEntryPlan({...base,positions:five,globalMaxPositions:5}).orders.length,0);
 });
 
 test("invalid quotes, unsupported currencies and unavailable ATR cannot produce an order", () => {
