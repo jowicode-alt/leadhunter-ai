@@ -50,7 +50,7 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
 });
 
 
-test("pattern analysis reports candle and structure fields without inventing a trade", () => {
+test("aligned M1 momentum can trigger an entry without requiring a breakout candle", () => {
   const flat = (count, step=0) => Array.from({length:count+1},(_,i)=>{
     const close=1+i*step;
     return {time:new Date(Date.now()-(count-i)*60000).toISOString(),open:close-step/3,
@@ -62,5 +62,5 @@ test("pattern analysis reports candle and structure fields without inventing a t
   const result=analyzeMultiTimeframe({trendCandles:flat(200,0.00001),setupCandles:flat(50,0.00001),entryCandles:entry});
   assert.ok(Array.isArray(result.candlePatterns));
   assert.ok(Array.isArray(result.chartPatterns));
-  assert.equal(result.signal,"WAIT");
+  assert.equal(result.signal,"BUY",JSON.stringify(result));
 });
