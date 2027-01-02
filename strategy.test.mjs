@@ -43,4 +43,24 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
   const result=analyzeMultiTimeframe({trendCandles:rising(200,0.0001),setupCandles:rising(50,0.0001),entryCandles:entry});
   assert.equal(result.strategy,"IMPULSE_MOMENTUM");
   assert.equal(result.signal,"BUY",JSON.stringify(result));
+  assert.ok(Array.isArray(result.candlePatterns));
+  assert.ok(Array.isArray(result.chartPatterns));
+  assert.ok(["BULLISH_HH_HL","BEARISH_LH_LL","MIXED_OR_RANGE"].includes(result.marketStructure));
+  assert.equal(result.fakeout,null);
+});
+
+
+test("pattern analysis reports candle and structure fields without inventing a trade", () => {
+  const flat = (count, step=0) => Array.from({length:count+1},(_,i)=>{
+    const close=1+i*step;
+    return {time:new Date(Date.now()-(count-i)*60000).toISOString(),open:close-step/3,
+      high:close+0.0001,low:close-0.0001,close};
+  });
+  const entry=flat(30,0.000001);
+  entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00003,high:1.00012,low:0.99998,close:1.00002};
+  entry.push({time:new Date().toISOString(),open:1.00002,high:1.00004,low:1.00000,close:1.00002});
+  const result=analyzeMultiTimeframe({trendCandles:flat(200,0.00001),setupCandles:flat(50,0.00001),entryCandles:entry});
+  assert.ok(Array.isArray(result.candlePatterns));
+  assert.ok(Array.isArray(result.chartPatterns));
+  assert.equal(result.signal,"WAIT");
 });
