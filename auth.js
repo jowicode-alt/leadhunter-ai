@@ -50,11 +50,11 @@ function renderBackgroundStatus(data){
  $('start-bot').querySelector('small').textContent=trading?'AUTO TRADING ACTIVE':'AUTO TRADING';
  $('start-bot').setAttribute('aria-label',trading?'Stop auto trading':'Start auto trading');
  $('live-status').textContent=trading?'LIVE':'STOPPED';
- $('live-engine-status').textContent=trading?'LIVE EXECUTION RUNNING · Scanning all 9 instruments.':'STOPPED · No automated orders are being placed.';
- $('bot-status').textContent=trading?'Scanning all 9 instruments · automatic entries enabled':data.credentialsStored?'Press START to scan all 9 instruments.':'Connect Exness to enable trading.';
+ $('live-engine-status').textContent=trading?'LIVE EXECUTION RUNNING · '+(data.selectedInstrument||'Selected pair')+'.':'STOPPED · No automated orders are being placed.';
+ $('bot-status').textContent=trading?'Scalping '+(data.selectedInstrument||'selected pair')+' · automatic entries enabled':data.credentialsStored?'Select one pair and press START.':'Connect Exness to enable trading.';
  const cycle=data.lastExecutionCycle||data.lastExecutionResult;
  $('live-engine-details').textContent=(cycle?'Last cycle: '+new Date(cycle.at).toLocaleString()+' · '+(cycle.scannedInstruments?cycle.scannedInstruments+' instruments scanned':'Portfolio scan')+' · '+(cycle.signal||'')+' · '+(cycle.openPositions??0)+' open account position(s). ':'')+
-  (trading?'Nominal scan interval: 5 seconds; broker/API and background scheduling can delay cycles. ':'')+
+  (trading?'Selected pair: '+(data.selectedInstrument||'—')+' · nominal scan interval: 5 seconds; broker/API scheduling can delay cycles. ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
  (data.trailingUpdatePending?'Trailing-stop update awaiting Exness confirmation. ':'')+
  ((data.trailingStops||[]).length?'Trailing stops: '+data.trailingStops.map(t=>t.instrument+' #'+t.positionId+' '+t.status+(t.stopLossPrice?' · SL '+t.stopLossPrice:'')).join(' | ')+'. ':'')+
@@ -84,7 +84,9 @@ $('live-engine-start').onclick=async()=>{
  
  button.disabled=true;$('live-engine-status').textContent='Verifying Exness trading permission, instrument limits and account safeguards…';
  try{
-  const result=await backgroundRequest('POST','/api/background/start',{confirmLiveTrading:true});
+  const instrument=$('bot-pair').value;
+  if(!instrument){$('live-engine-status').textContent='Select one pair before starting live execution.';button.disabled=false;return;}
+  const result=await backgroundRequest('POST','/api/background/start',{confirmLiveTrading:true,instrument});
   $('live-engine-status').textContent=result.message||'PrimeBot live execution started.';
   await refreshBackgroundStatus();
  }catch(error){$('live-engine-status').textContent='Auto trading did not start: '+error.message;button.disabled=false;}
@@ -107,7 +109,7 @@ $('analysis-form').onsubmit=async e=>{
 const riskIds=['risk-percent','risk-reward','risk-max','risk-daily'];
 function loadRisk(){try{const v=JSON.parse(localStorage.getItem('primebot-risk-'+(signedInUser?.uid||''))||'{}');for(const id of riskIds)if(v[id])$(id).value=v[id];}catch{}}
 $('risk-form').onsubmit=e=>{e.preventDefault();try{localStorage.setItem('primebot-risk-'+(signedInUser?.uid||''),JSON.stringify(Object.fromEntries(riskIds.map(id=>[id,$(id).value]))));$('risk-status').textContent='Settings saved.';}catch{$('risk-status').textContent='Could not save settings.';}};
-$('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();};
+$('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();const p=$('bot-pair').value;$('pair-limit').textContent=p==='BTCUSD'?'0.01 lot · Maximum 2 open BTCUSD positions.':p==='XAUUSD'?'0.01 lot · Maximum 1 open XAUUSD position.':p?'0.01 lot · Maximum 5 open '+p+' positions.':'0.01 lot · Select one pair to trade at a time.';if(liveTradingActive&&p!==$('bot-pair').value)$('live-engine-status').textContent='Stop execution before changing the selected pair.';};
 let monitoring=false,monitorTimer=null,monitorGeneration=0,paperSignal=null,quotePair=null;
 const previousSignals=new Map();
 function stopMonitoring(reset=false){
