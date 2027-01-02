@@ -125,10 +125,10 @@ export function normalizeBrokerSnapshot(snapshot) {
       ...(position.position_id !== undefined || position.positionId !== undefined || position.id !== undefined
         ? { positionId: String(position.position_id ?? position.positionId ?? position.id) } : {}),
       ...(position.instrument !== undefined || position.symbol !== undefined
-        ? { instrument: position.instrument ?? position.symbol } : {}),
+        ? { instrument: String(position.instrument ?? position.symbol).toUpperCase() } : {}),
       ...(position.direction !== undefined || position.side !== undefined
-        ? { direction: position.direction ?? position.side } : {}),
-      ...(position.volume !== undefined ? { volume: position.volume } : {}),
+        ? { direction: String(position.direction ?? position.side).toLowerCase() } : {}),
+      ...(position.volume !== undefined ? { volume: String(position.volume) } : {}),
       ...(position.open_price !== undefined || position.openPrice !== undefined
         ? { openPrice: position.open_price ?? position.openPrice } : {}),
       ...(position.current_price !== undefined || position.currentPrice !== undefined
