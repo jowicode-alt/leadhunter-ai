@@ -385,7 +385,7 @@ export class PrimeBotVault {
         }
         await this.ctx.storage.put("engine-position-risk", positionRisk);
         await this.ctx.storage.put("engine-trailing-peaks", peaksAtEntry);
-        if (signalKey) await this.ctx.storage.put("engine-last-signal:" + instrument, signalKey);
+        if (pending.signalKey) await this.ctx.storage.put("engine-last-signal:" + pendingInstrument, pending.signalKey);
         await this.ctx.storage.delete("engine-pending-operation");
         snapshot = refreshed;
       }
@@ -652,7 +652,7 @@ export class PrimeBotVault {
         }
         const pendingRecord = {
           action: "open", instrument, side: order.side, idempotencyKey,
-          operationId, baselinePositionIds, requestedAt: new Date().toISOString()
+          operationId, baselinePositionIds, signalKey, requestedAt: new Date().toISOString()
         };
         await this.ctx.storage.put("engine-pending-operation", pendingRecord);
         const operation = await readExness(host, basePath + "/operations/" + encodeURIComponent(operationId), credentials.apiKey, privateKey);
@@ -671,6 +671,19 @@ export class PrimeBotVault {
         if (!found.length) throw new Error("Exness confirmed the order, but the position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
         managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
         await this.ctx.storage.put("engine-position-ids", managedIds);
+        const positionRisk = await this.ctx.storage.get("engine-position-risk") || {};
+        const peaksAtEntry = await this.ctx.storage.get("engine-trailing-peaks") || {};
+        for (const opened of found) {
+          const entryPrice = Number(opened.openPrice);
+          const initialStop = Number(opened.stopLossPrice);
+          if (Number.isFinite(entryPrice) && entryPrice > 0 && Number.isFinite(initialStop) && initialStop > 0) {
+            positionRisk[opened.positionId] = Math.abs(entryPrice - initialStop);
+            peaksAtEntry[opened.positionId] = entryPrice;
+          }
+        }
+        await this.ctx.storage.put("engine-position-risk", positionRisk);
+        await this.ctx.storage.put("engine-trailing-peaks", peaksAtEntry);
+        if (signalKey) await this.ctx.storage.put("engine-last-signal:" + instrument, signalKey);
         await this.ctx.storage.delete("engine-pending-operation");
         snapshot = refreshed;
       }
