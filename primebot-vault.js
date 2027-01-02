@@ -1,8 +1,8 @@
 import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExnessHost } from "./exness-api.js";
 import { buildLiveEntryPlan } from "./live-engine.mjs";
-import { analyzeCandles } from "./strategy.mjs";
+import { analyzeCandles, analyzeMultiTimeframe } from "./strategy.mjs";
 import { reconcileClosedPositions } from "./deal-history.mjs";
-import { calculateTrailingStopPrice } from "./risk.mjs";
+import { calculateRBasedTrailingStopPrice } from "./risk.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -345,13 +345,19 @@ export class PrimeBotVault {
       conditions = await readExness(host, conditionsPath, credentials.apiKey, privateKey);
       await this.ctx.storage.put("engine-conditions-cache", { instrument, value: conditions, expiresAt: Date.now() + 600_000 });
     }
-    const timeframe = ["XAUUSD", "BTCUSD"].includes(instrument) ? "M1" : "M5";
-    const from = new Date().toISOString();
-    const candlesPath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
-      "instrument=" + encodeURIComponent(instrument) + "&timeframe=" + timeframe +
-      "&price_type=bid&from=" + encodeURIComponent(from) + "&count=-100";
-    const candleData = await readExness(host, candlesPath, credentials.apiKey, privateKey);
-    const analysis = analyzeCandles(candleData.candles ?? candleData.payload?.candles, timeframe);
+    const from = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const fetchCandles = async timeframe => {
+      const path = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
+        "instrument=" + encodeURIComponent(instrument) + "&timeframe=" + timeframe +
+        "&price_type=bid&from=" + encodeURIComponent(from) + "&count=-210";
+      const data = await readExness(host, path, credentials.apiKey, privateKey);
+      return data.candles ?? data.payload?.candles;
+    };
+    const [trendCandles, setupCandles, entryCandles] = await Promise.all([
+      fetchCandles("M15"), fetchCandles("M5"), fetchCandles("M1")
+    ]);
+    const analysis = analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles });
+    const timeframe = "M15/M5/M1";
     const quoteFrom = new Date(Date.now() - 120000).toISOString();
     const quotePath = "/v1/market-data/accounts/" + encodeURIComponent(accountId) + "/candles?" +
       "instrument=" + encodeURIComponent(instrument) + "&timeframe=M1&price_type=both&from=" +
@@ -396,11 +402,23 @@ export class PrimeBotVault {
         ? Math.max(entry, Number.isFinite(priorPeak) ? priorPeak : entry, market)
         : Math.min(entry, Number.isFinite(priorPeak) && priorPeak > 0 ? priorPeak : entry, market);
       peaks[position.positionId] = bestPrice;
-      const trail = calculateTrailingStopPrice({
-        instrument, side, volume: position.volume, accountCurrency, conditions,
-        openPrice: entry, bestPrice, bid: quote.bid, ask: quote.ask
+      const riskMap = await this.ctx.storage.get("engine-position-risk") || {};
+      const stopNow = Number(position.stopLossPrice);
+      if (!riskMap[position.positionId] && Number.isFinite(stopNow) && stopNow > 0) {
+        riskMap[position.positionId] = Math.abs(entry - stopNow);
+        await this.ctx.storage.put("engine-position-risk", riskMap);
+      }
+      const initialRisk = Number(riskMap[position.positionId]);
+      const costsUsd = Math.max(0, Math.abs(Number(position.commission || 0)) +
+        Math.abs(Number(position.swap || 0)) + Math.abs(Number(position.storage_fee || 0)));
+      const trail = calculateRBasedTrailingStopPrice({
+        side, entryPrice: entry, marketPrice: market, currentStop: position.stopLossPrice,
+        initialRiskDistance: initialRisk, atr: analysis.atr, costsUsd,
+        volume: position.volume, conditions, accountCurrency
       });
       state.bestPrice = bestPrice;
+      state.rMultiple = trail.r ?? null;
+      state.mode = trail.mode ?? null;
       if (!trail.active) { state.status = trail.reason || "waiting-for-profit-threshold"; continue; }
       state.active = true;
       const linked = snapshot.orders.find(order => order.orderType === "sltp" &&
@@ -445,8 +463,11 @@ export class PrimeBotVault {
       trailingUpdated = true;
     }
     const remainingPeakIds = new Set(snapshot.openPositions.filter(p => liveManagedIds.has(p.positionId)).map(p => p.positionId));
+    const riskMap = await this.ctx.storage.get("engine-position-risk") || {};
     for (const id of Object.keys(peaks)) if (!remainingPeakIds.has(id)) delete peaks[id];
     for (const id of Object.keys(trailingStates)) if (!remainingPeakIds.has(id)) delete trailingStates[id];
+    for (const id of Object.keys(riskMap)) if (!remainingPeakIds.has(id)) delete riskMap[id];
+    await this.ctx.storage.put("engine-position-risk", riskMap);
     await this.ctx.storage.put("engine-trailing-peaks", peaks);
     await this.ctx.storage.put("engine-trailing-status", trailingStates);
 
@@ -456,7 +477,8 @@ export class PrimeBotVault {
       accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
       conditions, bid: quote.bid, ask: quote.ask,
       lossStreak: Number(await this.ctx.storage.get("loss-streak") || 0),
-      entryLocked: locked, pendingOperation: false, globalMaxPositions: 10
+      entryLocked: locked, pendingOperation: false, globalMaxPositions: 10,
+      newsClear: false, dailyLossPercent: null, portfolioOpenRiskPercent: null
     });
 
     if (plan.allowed && plan.orders.length) {
@@ -472,7 +494,7 @@ export class PrimeBotVault {
           ack = await mutateExness(host, "POST", basePath + "/positions", credentials.apiKey, privateKey, {
             instrument, side: order.side, volume: order.volume,
             stop_loss_price: order.stop_loss_price,
-            take_profit_price: order.take_profit_price
+            ...(order.take_profit_price ? { take_profit_price: order.take_profit_price } : {})
           }, idempotencyKey);
         } catch (error) {
           if (error.status) {
