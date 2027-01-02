@@ -46,5 +46,6 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
   assert.ok(Array.isArray(result.candlePatterns));
   assert.ok(Array.isArray(result.chartPatterns));
   assert.ok(["BULLISH_HH_HL","BEARISH_LH_LL","MIXED_OR_RANGE"].includes(result.marketStructure));
-  assert.equal(result.fakeout,null);
+  assert.equal(result.fakeout,"BEAR_TRAP_OR_UPSIDE_FAKEOUT");
+  assert.equal(result.signal,"BUY","A detected fakeout remains diagnostic and must not suppress the immediate M1 direction entry.");
 });
