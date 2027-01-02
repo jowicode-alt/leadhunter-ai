@@ -181,36 +181,54 @@ function atrValue(candles, period = 14) {
 export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles }) {
   const trend = normalizedCompleted(trendCandles, 200);
   const setup = normalizedCompleted(setupCandles, 50);
-  const entry = normalizedCompleted(entryCandles, 15);
-  const tc = trend.map(c=>c.close), sc = setup.map(c=>c.close);
-  const t50 = emaSeries(tc,50).at(-1), t200 = emaSeries(tc,200).at(-1);
-  const s20 = emaSeries(sc,20).at(-1), s50 = emaSeries(sc,50).at(-1);
-  const adx = adxValue(setup,14), atr = atrValue(setup,14);
-  const rsi = rsiSeries(entry.map(c=>c.close),14).at(-1);
-  const last = entry.at(-1), prior = entry.at(-2);
-  const pullbackDistance = Math.min(Math.abs(last.close-s20),Math.abs(last.close-s50));
-  const pulledBack = pullbackDistance <= atr*0.35;
-  const bullish = last.close > last.open && last.close > prior.high;
-  const bearish = last.close < last.open && last.close < prior.low;
-  const latestSetupRange = setup.at(-1).high - setup.at(-1).low;
+  const entry = normalizedCompleted(entryCandles, 30);
+  const trendCloses = trend.map(c => c.close);
+  const setupCloses = setup.map(c => c.close);
+  const trend50 = emaSeries(trendCloses, 50).at(-1);
+  const trend200 = emaSeries(trendCloses, 200).at(-1);
+  const setup20 = emaSeries(setupCloses, 20).at(-1);
+  const setup50 = emaSeries(setupCloses, 50).at(-1);
+  const atr = atrValue(setup, 14);
+  const rsi = rsiSeries(entry.map(c => c.close), 14).at(-1);
+  const last = entry.at(-1);
+  const prior = entry.slice(-7, -1);
   const entryTime = normalizedCandleTime(last.time);
-  const entryDataFresh = Number.isFinite(entryTime) && entryTime <= Date.now() + 5000 && Date.now() - entryTime <= 180000;
-  const volatilityNormal = latestSetupRange <= atr * 3;
-  let signal = "WAIT", reason = "Multi-timeframe conditions are not all satisfied.";
-  if (!entryDataFresh) reason = "Latest completed M1 candle is stale or has no valid timestamp.";
-  else if (!volatilityNormal) reason = "Abnormal M5 candle range; new entries are paused.";
-  if(entryDataFresh && volatilityNormal && t50>t200 && s20>s50 && adx>=20 && pulledBack && bullish && rsi>50 && rsi<75) {
-    signal="BUY"; reason="M15 uptrend, M5 pullback and ADX confirmation, M1 bullish close and RSI confirmation.";
-  } else if(entryDataFresh && volatilityNormal && t50<t200 && s20<s50 && adx>=20 && pulledBack && bearish && rsi<50 && rsi>25) {
-    signal="SELL"; reason="M15 downtrend, M5 pullback and ADX confirmation, M1 bearish close and RSI confirmation.";
+  const fresh = Number.isFinite(entryTime) && entryTime <= Date.now() + 5000 && Date.now() - entryTime <= 180000;
+  const averageRange = prior.reduce((sum, c) => sum + c.high - c.low, 0) / Math.max(1, prior.length);
+  const averageBody = prior.reduce((sum, c) => sum + Math.abs(c.close - c.open), 0) / Math.max(1, prior.length);
+  const range = last.high - last.low;
+  const body = Math.abs(last.close - last.open);
+  const bullish = last.close > last.open;
+  const bearish = last.close < last.open;
+  const closeNearHigh = range > 0 && (last.high - last.close) / range <= 0.2;
+  const closeNearLow = range > 0 && (last.close - last.low) / range <= 0.2;
+  const priorHigh = Math.max(...prior.map(c => c.high));
+  const priorLow = Math.min(...prior.map(c => c.low));
+  const rangeExpansion = averageRange > 0 && range >= averageRange * 1.35;
+  const bodyExpansion = averageBody > 0 && body >= averageBody * 1.25;
+  const breakoutUp = last.close > priorHigh;
+  const breakoutDown = last.close < priorLow;
+  const upTrend = trend50 > trend200 && setup20 > setup50;
+  const downTrend = trend50 < trend200 && setup20 < setup50;
+  let signal = "WAIT";
+  let reason = "Waiting for a strong directional impulse and breakout on the selected pair.";
+  if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
+  else if (range > atr * 3) reason = "Abnormal volatility expansion; entries paused.";
+  else if (fresh && upTrend && rangeExpansion && bodyExpansion && bullish && closeNearHigh && breakoutUp && rsi >= 52 && rsi <= 82) {
+    signal = "BUY";
+    reason = "Bullish impulse: expanding M1 range and body, close near high, breakout, and M15/M5 trend alignment.";
+  } else if (fresh && downTrend && rangeExpansion && bodyExpansion && bearish && closeNearLow && breakoutDown && rsi >= 18 && rsi <= 48) {
+    signal = "SELL";
+    reason = "Bearish impulse: expanding M1 range and body, close near low, breakdown, and M15/M5 trend alignment.";
   }
   return {
-    signal, reason, timeframe:"M15/M5/M1", candleTime:last.time,
-    trendEma50:round(t50), trendEma200:round(t200),
-    setupEma20:round(s20), setupEma50:round(s50),
-    adx:round(adx), rsi:round(rsi), atr:round(atr),
-    setupClose:round(setup.at(-1).close), entryClose:round(last.close),
-    pullbackDistance:round(pullbackDistance),
-    strategy:"TREND_PULLBACK_MOMENTUM"
+    signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
+    trendEma50: round(trend50), trendEma200: round(trend200),
+    setupEma20: round(setup20), setupEma50: round(setup50),
+    adx: null, rsi: round(rsi), atr: round(atr),
+    setupClose: round(setup.at(-1).close), entryClose: round(last.close),
+    impulseRange: round(range), averageRange: round(averageRange),
+    impulseBody: round(body), averageBody: round(averageBody),
+    strategy: "IMPULSE_MOMENTUM"
   };
 }
