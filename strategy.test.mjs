@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {analyzeCandles} from "./strategy.mjs";
+import {analyzeCandles, analyzeMultiTimeframe} from "./strategy.mjs";
 
 function candles(closes) {
   return closes.map((close,i)=>({time:new Date(Date.UTC(2026,0,1,0,i)).toISOString(),open:close,high:close+0.5,low:close-0.5,close}));
@@ -28,3 +28,19 @@ test("bitcoin opens two positions and WAIT does not replace closed positions",()
 
 test("live paper entries use executable ask and bid and obey position limits",()=>{let saved=null;const read=()=>saved||{history:[],trades:[]};const write=j=>{saved=JSON.parse(JSON.stringify(j));};const e=new Function("journalKey","readJournal","writeJournal","monitoring",rulesSource+";return {paperTickEntry,paperTickExit};")(()=> "test",read,write,true);e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);assert.ok(saved.trades.every(t=>t.entry===1.1002));e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);const state=e.paperTickExit("EURUSD",1.099,1.0992);assert.equal(state.stopped,true);assert.equal(state.open,0);e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);});
 test("WAIT and invalid spreads cannot open live paper positions",()=>{let saved=null;const e=new Function("journalKey","readJournal","writeJournal","monitoring",rulesSource+";return {paperTickEntry};")(()=> "test",()=>saved||{history:[],trades:[]},j=>{saved=j;},true);e.paperTickEntry("XAUUSD","WAIT",2500,2501);e.paperTickEntry("XAUUSD","BUY",2501,2500);assert.equal(saved,null);});
+
+test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 alignment", () => {
+  const rising = (count, step) => Array.from({length:count+1},(_,i)=>{
+    const close = 1 + i*step;
+    return {time:new Date(Date.now()-(count-i)*60000).toISOString(),open:close-step/3,high:close+step/2,low:close-step/2,close};
+  });
+  const entry = Array.from({length:30},(_,i)=>{
+    const close=1+i*0.00002;
+    return {time:new Date(Date.now()-(30-i)*60000).toISOString(),open:close-0.000005,high:close+0.00004,low:close-0.00004,close};
+  });
+  entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00058,high:1.00125,low:1.00055,close:1.0012};
+  entry.push({time:new Date().toISOString(),open:1.0012,high:1.0013,low:1.0011,close:1.0012});
+  const result=analyzeMultiTimeframe({trendCandles:rising(200,0.0001),setupCandles:rising(50,0.0001),entryCandles:entry});
+  assert.equal(result.strategy,"IMPULSE_MOMENTUM");
+  assert.equal(result.signal,"BUY");
+});
