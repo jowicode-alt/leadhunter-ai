@@ -1,14 +1,14 @@
 import { calculateAtrInitialStopLoss } from "./risk.mjs";
 
 export const LIVE_INSTRUMENT_RULES = Object.freeze({
-  EURUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  GBPUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  USDJPY: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  USDCHF: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  AUDUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  USDCAD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  NZDUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
-  XAUUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" },
+  EURUSD: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  GBPUSD: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  USDJPY: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  USDCHF: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  AUDUSD: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  USDCAD: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  NZDUSD: { timeframe: "M1", maxPositions: 5, volume: "0.01" },
+  XAUUSD: { timeframe: "M1", maxPositions: 1, volume: "0.01" },
   BTCUSD: { timeframe: "M1", maxPositions: 2, volume: "0.01" }
 });
 
@@ -44,7 +44,7 @@ export function buildLiveEntryPlan({
   lossStreak = 0,
   entryLocked = false,
   pendingOperation = false,
-  globalMaxPositions = 10,
+  globalMaxPositions = 5,
   equity = null,
   newsClear = false,
   dailyLossPercent = null,
@@ -89,14 +89,14 @@ export function buildLiveEntryPlan({
   const totalOpen = positions.length;
   const globalRemaining = Math.max(0, Math.floor(Number(globalMaxPositions)) - totalOpen);
   if (sameSymbol.length >= rule.maxPositions) return { allowed: false, reason: "The maximum simultaneous position limit has been reached.", orders: [] };
-  if (globalRemaining <= 0) return { allowed: false, reason: "The account-wide limit of 10 open positions has been reached.", orders: [] };
+  if (globalRemaining <= 0) return { allowed: false, reason: "The selected-pair position limit has been reached.", orders: [] };
 
   const entryPrice = side === "buy" ? Number(ask) : Number(bid);
   const stop = calculateAtrInitialStopLoss({
     side, entryPrice, atr: Number(analysis.atr), conditions, multiplier: 1.5
   });
 
-  const count = Math.min(rule.maxPositions - sameSymbol.length, globalRemaining);
+  const count = Math.min(1, rule.maxPositions - sameSymbol.length, globalRemaining);
   const orders = Array.from({ length: count }, () => ({
     instrument: symbol,
     side,
@@ -108,7 +108,7 @@ export function buildLiveEntryPlan({
   }));
   return {
     allowed: orders.length > 0,
-    reason: orders.length ? "TREND_PULLBACK_MOMENTUM signal and initial ATR stop validated." : "No additional positions are required.",
+    reason: orders.length ? "IMPULSE_MOMENTUM signal and initial ATR stop validated." : "No additional positions are required.",
     timeframe: rule.timeframe,
     maxPositions: rule.maxPositions,
     globalMaxPositions: Math.floor(Number(globalMaxPositions)),
