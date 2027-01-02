@@ -373,6 +373,19 @@ export class PrimeBotVault {
         if (!found.length) throw new Error("Exness confirmed the operation but the new position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
         managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
         await this.ctx.storage.put("engine-position-ids", managedIds);
+        const positionRisk = await this.ctx.storage.get("engine-position-risk") || {};
+        const peaksAtEntry = await this.ctx.storage.get("engine-trailing-peaks") || {};
+        for (const opened of found) {
+          const entryPrice = Number(opened.openPrice);
+          const initialStop = Number(opened.stopLossPrice);
+          if (Number.isFinite(entryPrice) && entryPrice > 0 && Number.isFinite(initialStop) && initialStop > 0) {
+            positionRisk[opened.positionId] = Math.abs(entryPrice - initialStop);
+            peaksAtEntry[opened.positionId] = entryPrice;
+          }
+        }
+        await this.ctx.storage.put("engine-position-risk", positionRisk);
+        await this.ctx.storage.put("engine-trailing-peaks", peaksAtEntry);
+        if (signalKey) await this.ctx.storage.put("engine-last-signal:" + instrument, signalKey);
         await this.ctx.storage.delete("engine-pending-operation");
         snapshot = refreshed;
       }
@@ -593,8 +606,12 @@ export class PrimeBotVault {
       });
     } catch { portfolioOpenRiskPercent = null; }
 
+    const signalKey = analysis?.signal && analysis.signal !== "WAIT" && analysis.candleTime
+      ? instrument + ":" + analysis.signal + ":" + String(analysis.candleTime) : null;
+    const duplicateSignal = signalKey && await this.ctx.storage.get("engine-last-signal:" + instrument) === signalKey;
     const plan = buildLiveEntryPlan({
-      instrument, analysis, positions: snapshot.openPositions,
+      instrument, analysis: duplicateSignal ? { signal: "WAIT", reason: "This completed M1 signal has already been executed." } : analysis,
+      positions: snapshot.openPositions,
       accountCurrency, accountTradeMode: account.trade_mode,
       accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
       conditions, bid: quote.bid, ask: quote.ask,
