@@ -2,6 +2,7 @@ import { importExnessPrivateKey, signExnessGet, signExnessRequest, trustedExness
 import { buildLiveEntryPlan } from "./live-engine.mjs";
 import { analyzeCandles } from "./strategy.mjs";
 import { reconcileClosedPositions } from "./deal-history.mjs";
+import { calculateTrailingStopPrice } from "./risk.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -110,6 +111,7 @@ export function normalizeBrokerSnapshot(snapshot) {
   const state = source.account_state || source.accountState || {};
   const positions = Array.isArray(source.positions) ? source.positions :
     Array.isArray(source.open_positions) ? source.open_positions : [];
+  const orders = Array.isArray(source.orders) ? source.orders : [];
   return {
     accountState: {
       ...(state.balance !== undefined ? { balance: state.balance } : {}),
@@ -137,6 +139,20 @@ export function normalizeBrokerSnapshot(snapshot) {
         ? { stopLossPrice: position.stop_loss_price ?? position.stopLossPrice } : {}),
       ...(position.take_profit_price !== undefined || position.takeProfitPrice !== undefined
         ? { takeProfitPrice: position.take_profit_price ?? position.takeProfitPrice } : {})
+    })),
+    orders: orders.map(order => ({
+      ...(order.order_id !== undefined || order.orderId !== undefined || order.id !== undefined
+        ? { orderId: String(order.order_id ?? order.orderId ?? order.id) } : {}),
+      ...(order.position_id !== undefined || order.positionId !== undefined
+        ? { positionId: String(order.position_id ?? order.positionId) } : {}),
+      ...(order.order_type !== undefined || order.type !== undefined
+        ? { orderType: String(order.order_type ?? order.type).toLowerCase() } : {}),
+      ...(order.state !== undefined ? { state: String(order.state).toLowerCase() } : {}),
+      ...(order.instrument !== undefined ? { instrument: order.instrument } : {}),
+      ...(order.stop_loss_price !== undefined || order.stopLossPrice !== undefined
+        ? { stopLossPrice: order.stop_loss_price ?? order.stopLossPrice } : {}),
+      ...(order.take_profit_price !== undefined || order.takeProfitPrice !== undefined
+        ? { takeProfitPrice: order.take_profit_price ?? order.takeProfitPrice } : {})
     }))
   };
 }
@@ -340,6 +356,85 @@ export class PrimeBotVault {
       "instrument=" + encodeURIComponent(instrument) + "&timeframe=M1&price_type=both&from=" +
       encodeURIComponent(quoteFrom) + "&count=1";
     const quote = currentCandleQuote(await readExness(host, quotePath, credentials.apiKey, privateKey));
+
+    // Reconcile any previously acknowledged trailing-stop update before considering another.
+    const trailingPending = await this.ctx.storage.get("engine-trailing-pending");
+    if (trailingPending) {
+      if (!trailingPending.operationId) throw new Error("A trailing-stop update has an unknown Exness outcome. Further stop updates are blocked pending broker reconciliation.");
+      const op = await readExness(host, basePath + "/operations/" + encodeURIComponent(trailingPending.operationId), credentials.apiKey, privateKey);
+      const opStatus = String(op.status ?? op.operation?.status ?? "").toLowerCase();
+      if (opStatus === "pending") throw new Error("Exness is still processing the trailing-stop update; duplicate updates are blocked.");
+      if (opStatus === "rejected" || opStatus === "failed") {
+        await this.ctx.storage.delete("engine-trailing-pending");
+        await this.ctx.storage.put("engine-last-error", "Exness " + opStatus + " a trailing-stop update: " + String(op.error_message || op.error_code || "no reason supplied"));
+        throw new Error("Exness " + opStatus + " the trailing-stop update. The existing broker stop remains in place.");
+      }
+      if (opStatus !== "confirmed") throw new Error("Exness returned an unknown trailing-stop operation status; further updates are blocked.");
+      snapshot = normalizeBrokerSnapshot(await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey));
+      const confirmed = snapshot.orders.find(o => o.orderId === trailingPending.orderId &&
+        o.positionId === trailingPending.positionId && Number(o.stopLossPrice) === Number(trailingPending.stopLossPrice));
+      if (!confirmed) throw new Error("Exness confirmed the trailing-stop operation but the updated stop is not visible yet. Further updates are blocked.");
+      await this.ctx.storage.delete("engine-trailing-pending");
+    }
+
+    const liveManagedIds = new Set(managedIds);
+    const peaks = await this.ctx.storage.get("engine-trailing-peaks") || {};
+    let trailingUpdated = false;
+    for (const position of snapshot.openPositions) {
+      if (trailingUpdated || !liveManagedIds.has(position.positionId) || position.instrument !== instrument) continue;
+      const side = String(position.direction || "").toLowerCase();
+      if (!["buy", "sell"].includes(side)) continue;
+      const entry = Number(position.openPrice);
+      if (!Number.isFinite(entry) || entry <= 0) continue;
+      const market = side === "buy" ? quote.bid : quote.ask;
+      const priorPeak = Number(peaks[position.positionId]);
+      const bestPrice = side === "buy"
+        ? Math.max(entry, Number.isFinite(priorPeak) ? priorPeak : entry, market)
+        : Math.min(entry, Number.isFinite(priorPeak) && priorPeak > 0 ? priorPeak : entry, market);
+      peaks[position.positionId] = bestPrice;
+      const trail = calculateTrailingStopPrice({
+        instrument, side, volume: position.volume, accountCurrency, conditions,
+        openPrice: entry, bestPrice, bid: quote.bid, ask: quote.ask
+      });
+      if (!trail.active) continue;
+      const linked = snapshot.orders.find(order => order.orderType === "sltp" &&
+        order.state === "placed" && order.positionId === position.positionId && order.orderId);
+      if (!linked) continue; // Keep the original broker-side protection; never guess an order ID.
+      const oldStop = Number(linked.stopLossPrice ?? position.stopLossPrice);
+      const nextStop = Number(trail.stopLossPrice);
+      const improves = Number.isFinite(oldStop) && oldStop > 0 &&
+        (side === "buy" ? nextStop > oldStop : nextStop < oldStop);
+      if (!improves) continue;
+      const ack = await mutateExness(host, "PATCH", basePath + "/orders/" + encodeURIComponent(linked.orderId),
+        credentials.apiKey, privateKey, { stop_loss_price: trail.stopLossPrice }, "primebot-trail-" + crypto.randomUUID());
+      const operationId = String(ack.operation_id || "");
+      await this.ctx.storage.put("engine-trailing-pending", {
+        operationId: /^\\d{1,20}$/.test(operationId) ? operationId : null,
+        orderId: linked.orderId, positionId: position.positionId,
+        stopLossPrice: trail.stopLossPrice, requestedAt: new Date().toISOString()
+      });
+      if (!/^\\d{1,20}$/.test(operationId)) throw new Error("Exness accepted a trailing-stop update without a usable operation ID. Further updates are blocked pending reconciliation.");
+      const op = await readExness(host, basePath + "/operations/" + encodeURIComponent(operationId), credentials.apiKey, privateKey);
+      const opStatus = String(op.status ?? op.operation?.status ?? "").toLowerCase();
+      if (opStatus === "confirmed") {
+        const refreshed = normalizeBrokerSnapshot(await readExness(host, basePath + "/snapshot", credentials.apiKey, privateKey));
+        const confirmed = refreshed.orders.find(o => o.orderId === linked.orderId &&
+          o.positionId === position.positionId && Number(o.stopLossPrice) === nextStop);
+        if (!confirmed) throw new Error("Exness confirmed a trailing-stop update but the broker snapshot has not reflected it yet.");
+        snapshot = refreshed;
+        await this.ctx.storage.delete("engine-trailing-pending");
+      } else if (opStatus === "rejected" || opStatus === "failed") {
+        await this.ctx.storage.delete("engine-trailing-pending");
+        throw new Error("Exness " + opStatus + " the trailing-stop update: " + String(op.error_message || op.error_code || "no reason supplied"));
+      } else {
+        throw new Error("Exness accepted the trailing-stop update; confirmation is pending and duplicate updates are blocked.");
+      }
+      trailingUpdated = true;
+    }
+    const remainingPeakIds = new Set(snapshot.openPositions.filter(p => liveManagedIds.has(p.positionId)).map(p => p.positionId));
+    for (const id of Object.keys(peaks)) if (!remainingPeakIds.has(id)) delete peaks[id];
+    await this.ctx.storage.put("engine-trailing-peaks", peaks);
+
     const plan = buildLiveEntryPlan({
       instrument, analysis, positions: snapshot.openPositions,
       accountCurrency, accountTradeMode: account.trade_mode,
