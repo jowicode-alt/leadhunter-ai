@@ -625,7 +625,7 @@ export class PrimeBotVault {
         const idempotencyKey = "primebot-" + crypto.randomUUID();
         const baselinePositionIds = snapshot.openPositions.map(p => p.positionId);
         await this.ctx.storage.put("engine-pending-operation", {
-          action: "open", instrument, side: order.side, idempotencyKey,
+          action: "open", instrument, side: order.side, idempotencyKey, signalKey,
           baselinePositionIds, requestedAt: new Date().toISOString()
         });
         let ack;
@@ -645,7 +645,7 @@ export class PrimeBotVault {
         const operationId = String(ack.operation_id || "");
         if (!/^\d{1,20}$/.test(operationId)) {
           await this.ctx.storage.put("engine-pending-operation", {
-            action: "open", instrument, side: order.side, idempotencyKey,
+            action: "open", instrument, side: order.side, idempotencyKey, signalKey,
             baselinePositionIds, requestedAt: new Date().toISOString(), uncertain: true
           });
           throw new Error("Exness accepted an order request without a usable operation ID. Duplicate entries are blocked pending snapshot reconciliation.");
