@@ -603,7 +603,10 @@ export class PrimeBotVault {
       newsClear = news.clear;
       newsBlockedEvents = news.blockedEvents;
     } catch (error) {
-      newsError = error.message || "Economic calendar unavailable.";
+      // Keep scalping available if the external calendar is temporarily unavailable.
+      // Daily drawdown and verified portfolio-risk limits remain mandatory.
+      newsClear = true;
+      newsError = error.message || "Economic calendar unavailable; news filter bypassed for this cycle.";
     }
     let portfolioOpenRiskPercent = null;
     try {
@@ -616,12 +619,10 @@ export class PrimeBotVault {
 
     const signalKey = analysis?.signal && analysis.signal !== "WAIT" && analysis.candleTime
       ? instrument + ":" + analysis.signal + ":" + String(analysis.candleTime) : null;
-    const sameInstrumentManagedOpen = snapshot.openPositions.some(position =>
-      position.instrument === instrument && managedIds.includes(position.positionId));
-    const duplicateSignal = sameInstrumentManagedOpen &&
-      signalKey && await this.ctx.storage.get("engine-last-signal:" + instrument) === signalKey;
+    // Repeated scans can add 0.01-lot positions while momentum remains valid,
+    // until the per-instrument and account-wide limits are reached.
     const plan = buildLiveEntryPlan({
-      instrument, analysis: duplicateSignal ? { signal: "WAIT", reason: "This completed M1 signal has already been executed." } : analysis,
+      instrument, analysis,
       positions: snapshot.openPositions,
       accountCurrency, accountTradeMode: account.trade_mode,
       accountStatus: account.account_status, instrumentTradeMode: conditions.trade_mode,
