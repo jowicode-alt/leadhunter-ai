@@ -333,7 +333,7 @@ test("persistent loss lockout denies entries and requires explicit reset confirm
 });
 
 
-test("live start requires explicit confirmation and validates all nine instruments", async () => {
+test("live start requires explicit confirmation and validates only the selected instrument", async () => {
   const values = new Map();
   const storage = {
     get: async key => values.get(key),
@@ -364,13 +364,13 @@ test("live start requires explicit confirmation and validates all nine instrumen
     }));
     assert.equal(denied.status, 403);
     const started = await vault.fetch(new Request("https://vault.internal/start", {
-      method: "POST", body: JSON.stringify({ confirmLiveTrading: true }), headers: { "content-type": "application/json" }
+      method: "POST", body: JSON.stringify({ confirmLiveTrading: true, instrument: "EURUSD" }), headers: { "content-type": "application/json" }
     }));
     const result = await started.json();
     assert.equal(result.started, true);
     assert.equal(result.executionEnabled, true);
-    assert.equal(result.instrument, "ALL");
-    assert.equal(result.instruments.length, 9);
+    assert.equal(result.instrument, "EURUSD");
+    assert.deepEqual(result.instruments, ["EURUSD"]);
     assert.equal(values.get("bot-state"), "trading");
     assert.ok(values.get("alarm"));
   } finally {
@@ -378,7 +378,7 @@ test("live start requires explicit confirmation and validates all nine instrumen
   }
 });
 
-test("background execution scans all nine symbols and fails closed without a valid multi-timeframe signal and safety clearance", async () => {
+test("background execution scans only the selected pair and fails closed without a valid impulse signal and safety clearance", async () => {
   const values = new Map();
   const storage = {
     get: async key => values.get(key),
@@ -444,7 +444,7 @@ test("background execution scans all nine symbols and fails closed without a val
     const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
     assert.equal(status.executionEnabled, true);
     assert.equal(status.managedPositionIds.length, 0);
-    assert.equal(status.lastExecutionResult.scannedInstruments, 9);
+    assert.equal(status.lastExecutionResult.scannedInstruments, 1);
     assert.equal(status.pendingOperation, false);
     assert.equal(values.get("bot-state"), "trading");
   } finally {
