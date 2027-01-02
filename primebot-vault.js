@@ -885,10 +885,15 @@ export class PrimeBotVault {
     try {
       const credentials = await decryptCredentials(envelope, this.env.PRIMEBOT_ENCRYPTION_KEY, this.ctx.id.toString());
       if (state === "trading") {
-        const result = await this.runLiveExecutionCycle(credentials);
+        const instruments = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
+        const results = [];
+        for (const instrument of instruments) {
+          if (await this.ctx.storage.get("bot-state") !== "trading") break;
+          const result = await this.runLiveExecutionCycle(credentials, instrument);
+          results.push({ instrument: result.instrument, signal: result.analysis.signal, positions: result.openPositions.length });
+        }
         await this.ctx.storage.put("engine-last-result", {
-          at: new Date().toISOString(), instrument: result.instrument,
-          signal: result.analysis.signal, positions: result.openPositions.length
+          at: new Date().toISOString(), scannedInstruments: results.length, results
         });
       } else {
         await this.saveMonitorSnapshot(credentials);
@@ -909,12 +914,6 @@ export class PrimeBotVault {
       }
     } finally {
       if (["monitoring", "trading"].includes(await this.ctx.storage.get("bot-state"))) {
-        if (await this.ctx.storage.get("bot-state") === "trading" && !(await this.ctx.storage.get("engine-pending-operation"))) {
-          const rotation = ["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","XAUUSD","BTCUSD"];
-          const current = String(await this.ctx.storage.get("engine-instrument") || "").toUpperCase();
-          const index = rotation.indexOf(current);
-          await this.ctx.storage.put("engine-instrument", rotation[(index + 1 + rotation.length) % rotation.length]);
-        }
         await this.ctx.storage.setAlarm(Date.now() + nextDelay);
       }
     }
