@@ -23,11 +23,11 @@ test("FX pairs allow five positions; gold one and bitcoin two", () => {
   }
 });
 
-test("direction is taken only from the confirmed multi-timeframe signal", () => {
-  assert.equal(chooseTrendDirection({ signal: "BUY" }), "buy");
-  assert.equal(chooseTrendDirection({ signal: "SELL" }), "sell");
-  assert.equal(chooseTrendDirection({ signal: "WAIT" }), null);
-  assert.equal(chooseTrendDirection({ ema9: 1.2, ema21: 1.1, rsi: 60 }), null);
+test("restored scalping direction uses M1 EMA9/EMA21 and RSI14 bands", () => {
+  assert.equal(chooseTrendDirection({ entryEma9: 1.2, entryEma21: 1.1, rsi: 60 }), "buy");
+  assert.equal(chooseTrendDirection({ entryEma9: 1.1, entryEma21: 1.2, rsi: 40 }), "sell");
+  assert.equal(chooseTrendDirection({ entryEma9: 1.2, entryEma21: 1.1, rsi: 76 }), null);
+  assert.equal(chooseTrendDirection({ entryEma9: 1.1, entryEma21: 1.2, rsi: 24 }), null);
 });
 
 test("entry plan opens one 0.01-lot position per impulse with broker SL and no TP", () => {
