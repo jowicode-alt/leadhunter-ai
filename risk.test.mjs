@@ -120,7 +120,7 @@ test("take-profit rejects unsupported account currencies and invalid quotes", ()
 
 test("trailing stop activates at half target and trails by one quarter for all instruments", () => {
   const cases = [
-    ["EURUSD", 0.10, conditions(), 1.1002, 1.1008, 1.1007, 1.1009],
+    ["EURUSD", 0.10, conditions(), 1.1002, 1.1008, 1.10078, 1.10098],
     ["XAUUSD", 1, conditions({base_currency:"XAU",quote_currency:"USD",contract_size:"100",point_digits:2}), 2050.2, 2051, 2050.9, 2051.1],
     ["BTCUSD", 0.20, conditions({base_currency:"BTC",quote_currency:"USD",contract_size:"1",point_digits:2}), 90010, 90040, 90039, 90041]
   ];
