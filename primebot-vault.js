@@ -374,6 +374,11 @@ export class PrimeBotVault {
         const found = refreshed.openPositions.filter(p => !baseline.has(p.positionId) &&
           p.instrument === pendingInstrument && p.direction === pending.side && p.volume === "0.01");
         if (!found.length) throw new Error("Exness confirmed the operation but the new position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
+        if (found.some(p => !Number.isFinite(Number(p.stopLossPrice)) || Number(p.stopLossPrice) <= 0)) {
+          await this.ctx.storage.put("entry-lock", true);
+          await this.ctx.storage.put("entry-lock-reason", "Exness did not confirm a broker-side initial stop-loss for a newly opened position.");
+          throw new Error("A newly opened position has no confirmed broker-side stop-loss. New entries are locked; inspect the position in Exness immediately.");
+        }
         managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
         await this.ctx.storage.put("engine-position-ids", managedIds);
         const positionRisk = await this.ctx.storage.get("engine-position-risk") || {};
@@ -540,8 +545,8 @@ export class PrimeBotVault {
       if (!trail.active) { state.status = trail.reason || "waiting-for-profit-threshold"; continue; }
       state.active = true;
       const linked = snapshot.orders.find(order => order.orderType === "sltp" &&
-        order.state === "placed" && order.positionId === position.positionId && order.orderId);
-      if (!linked) { state.status = "skipped-no-linked-broker-stop-order"; continue; } // Keep original broker protection.
+        ["placed","active","open","accepted"].includes(order.state) && order.positionId === position.positionId && order.orderId);
+      if (!linked) { state.status = "missed-no-linked-broker-stop-order"; state.error = "Broker SL order was not found; PrimeBot will recheck on the next cycle."; continue; } // Keep original broker protection.
       const oldStop = Number(linked.stopLossPrice ?? position.stopLossPrice);
       const nextStop = Number(trail.stopLossPrice);
       const improves = Number.isFinite(oldStop) && oldStop > 0 &&
@@ -672,6 +677,11 @@ export class PrimeBotVault {
         const found = refreshed.openPositions.filter(p => !baseline.has(p.positionId) &&
           p.instrument === instrument && p.direction === order.side && p.volume === order.volume);
         if (!found.length) throw new Error("Exness confirmed the order, but the position is not yet visible in the account snapshot. New entries are blocked pending reconciliation.");
+        if (found.some(p => !Number.isFinite(Number(p.stopLossPrice)) || Number(p.stopLossPrice) <= 0)) {
+          await this.ctx.storage.put("entry-lock", true);
+          await this.ctx.storage.put("entry-lock-reason", "Exness did not confirm a broker-side initial stop-loss for a newly opened position.");
+          throw new Error("A newly opened position has no confirmed broker-side stop-loss. New entries are locked; inspect the position in Exness immediately.");
+        }
         managedIds = [...new Set([...managedIds, ...found.map(p => p.positionId)])];
         await this.ctx.storage.put("engine-position-ids", managedIds);
         const positionRisk = await this.ctx.storage.get("engine-position-risk") || {};
