@@ -409,11 +409,11 @@ export class PrimeBotVault {
         credentials.apiKey, privateKey, { stop_loss_price: trail.stopLossPrice }, "primebot-trail-" + crypto.randomUUID());
       const operationId = String(ack.operation_id || "");
       await this.ctx.storage.put("engine-trailing-pending", {
-        operationId: /^\\d{1,20}$/.test(operationId) ? operationId : null,
+        operationId: /^\d{1,20}$/.test(operationId) ? operationId : null,
         orderId: linked.orderId, positionId: position.positionId,
         stopLossPrice: trail.stopLossPrice, requestedAt: new Date().toISOString()
       });
-      if (!/^\\d{1,20}$/.test(operationId)) throw new Error("Exness accepted a trailing-stop update without a usable operation ID. Further updates are blocked pending reconciliation.");
+      if (!/^\d{1,20}$/.test(operationId)) throw new Error("Exness accepted a trailing-stop update without a usable operation ID. Further updates are blocked pending reconciliation.");
       const op = await readExness(host, basePath + "/operations/" + encodeURIComponent(operationId), credentials.apiKey, privateKey);
       const opStatus = String(op.status ?? op.operation?.status ?? "").toLowerCase();
       if (opStatus === "confirmed") {
