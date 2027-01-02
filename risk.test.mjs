@@ -120,9 +120,9 @@ test("take-profit rejects unsupported account currencies and invalid quotes", ()
 
 test("trailing stop activates at half target and trails by one quarter for all instruments", () => {
   const cases = [
-    ["EURUSD", 0.10, conditions(), 1.1002, 1.1007, 1.1004, 1.1006],
-    ["XAUUSD", 1, conditions({base_currency:"XAU",quote_currency:"USD",contract_size:"100",point_digits:2}), 2050.2, 2050.7, 2050.4, 2050.6],
-    ["BTCUSD", 0.20, conditions({base_currency:"BTC",quote_currency:"USD",contract_size:"1",point_digits:2}), 90010, 90015, 90012, 90014]
+    ["EURUSD", 0.10, conditions(), 1.1002, 1.1008, 1.1007, 1.1009],
+    ["XAUUSD", 1, conditions({base_currency:"XAU",quote_currency:"USD",contract_size:"100",point_digits:2}), 2050.2, 2051, 2050.9, 2051.1],
+    ["BTCUSD", 0.20, conditions({base_currency:"BTC",quote_currency:"USD",contract_size:"1",point_digits:2}), 90010, 90040, 90039, 90041]
   ];
   for (const [instrument, target, c, entry, peak, bid, ask] of cases) {
     assert.equal(configuredProfitUsd(instrument), target);
