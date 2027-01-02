@@ -192,6 +192,7 @@ function detectCandlePatterns(rows) {
   if(A.bearish&&A.upper>=Math.max(A.body*2,A.range*.5)&&A.lower<=A.range*.2)p.push("SHOOTING_STAR");
   if(A.bullish&&A.body>=A.range*.82&&A.upper<=A.range*.1&&A.lower<=A.range*.1)p.push("BULLISH_MARUBOZU");
   if(A.bearish&&A.body>=A.range*.82&&A.upper<=A.range*.1&&A.lower<=A.range*.1)p.push("BEARISH_MARUBOZU");
+  if(A.body<=A.range*.1)p.push("DOJI_INDECISION");
   if(b.high<c.high&&b.low>c.low&&a.close>c.high&&A.bullish)p.push("INSIDE_BAR_BULLISH_BREAKOUT");
   if(b.high<c.high&&b.low>c.low&&a.close<c.low&&A.bearish)p.push("INSIDE_BAR_BEARISH_BREAKDOWN");
   const small=B.body<=C.body*.55&&B.body<=A.body*.55;
@@ -225,6 +226,14 @@ function detectStructureAndChartPatterns(rows,atr) {
   const tol=Math.max(atr*.28,1e-10);
   if(h.length>=2&&Math.abs(h.at(-1)-h.at(-2))<=tol)patterns.push("DOUBLE_TOP_CANDIDATE");
   if(l.length>=2&&Math.abs(l.at(-1)-l.at(-2))<=tol)patterns.push("DOUBLE_BOTTOM_CANDIDATE");
+  if(h.length>=3&&h[1]>h[0]&&h[1]>h[2]&&Math.abs(h[0]-h[2])<=tol*2)patterns.push("HEAD_AND_SHOULDERS_CANDIDATE");
+  if(l.length>=3&&l[1]<l[0]&&l[1]<l[2]&&Math.abs(l[0]-l[2])<=tol*2)patterns.push("INVERSE_HEAD_AND_SHOULDERS_CANDIDATE");
+  if(h.length>=3&&l.length>=3){
+    const risingHighs=h[2]>h[0], risingLows=l[2]>l[0], fallingHighs=h[2]<h[0], fallingLows=l[2]<l[0];
+    const highMove=Math.abs(h[2]-h[0]), lowMove=Math.abs(l[2]-l[0]);
+    if(risingHighs&&risingLows&&lowMove<highMove*.85)patterns.push("RISING_WEDGE_CANDIDATE");
+    if(fallingHighs&&fallingLows&&highMove<lowMove*.85)patterns.push("FALLING_WEDGE_CANDIDATE");
+  }
   return {structure,chartPatterns:patterns};
 }
 
@@ -256,6 +265,17 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const priorLow = Math.min(...prior.map(c => c.low));
   const candlePatterns = detectCandlePatterns(entry);
   const { structure, chartPatterns } = detectStructureAndChartPatterns(entry, atr);
+  const entryRsi = rsiSeries(entry.map(c=>c.close),14);
+  const highs = swingPoints(entry,"high"), lows = swingPoints(entry,"low");
+  const bullishDivergence = lows.length>=2 && lows.at(-1)<lows.at(-2) &&
+    entryRsi.at(-1)>entryRsi[Math.max(0,entry.length-4)];
+  const bearishDivergence = highs.length>=2 && highs.at(-1)>highs.at(-2) &&
+    entryRsi.at(-1)<entryRsi[Math.max(0,entry.length-4)];
+  const reversalPatterns = [
+    ...(bullishDivergence?["BULLISH_RSI_DIVERGENCE"]:[]),
+    ...(bearishDivergence?["BEARISH_RSI_DIVERGENCE"]:[])
+  ];
+  const adx = adxValue(setup,14);
   const sweptHigh = last.high > priorHigh && last.close <= priorHigh;
   const sweptLow = last.low < priorLow && last.close >= priorLow;
   const fakeout = sweptHigh ? "BEAR_TRAP_OR_UPSIDE_FAKEOUT" : sweptLow ? "BULL_TRAP_OR_DOWNSIDE_FAKEOUT" : null;
@@ -287,10 +307,10 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   }
   return {
     signal, reason, timeframe: "M15/M5/M1", candleTime: last.time,
-    candlePatterns, chartPatterns, marketStructure: structure, fakeout,
+    candlePatterns, chartPatterns, reversalPatterns, marketStructure: structure, fakeout,
     trendEma50: round(trend50), trendEma200: round(trend200),
     setupEma20: round(setup20), setupEma50: round(setup50),
-    adx: null, rsi: round(rsi), atr: round(atr),
+    adx: round(adx), rsi: round(rsi), atr: round(atr),
     setupClose: round(setup.at(-1).close), entryClose: round(last.close),
     impulseRange: round(range), averageRange: round(averageRange),
     impulseBody: round(body), averageBody: round(averageBody),
