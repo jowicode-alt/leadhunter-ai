@@ -41,7 +41,7 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
   entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00102,high:1.00125,low:1.0010,close:1.00123};
   entry.push({time:new Date().toISOString(),open:1.00123,high:1.0013,low:1.0012,close:1.00123});
   const result=analyzeMultiTimeframe({trendCandles:rising(200,0.0001),setupCandles:rising(50,0.0001),entryCandles:entry});
-  assert.equal(result.strategy,"IMPULSE_MOMENTUM");
+  assert.equal(result.strategy,"M1_IMPULSE_MOMENTUM");
   assert.equal(result.signal,"BUY",JSON.stringify(result));
   assert.ok(Array.isArray(result.candlePatterns));
   assert.ok(Array.isArray(result.chartPatterns));
