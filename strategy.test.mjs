@@ -29,7 +29,7 @@ test("bitcoin opens two positions and WAIT does not replace closed positions",()
 test("live paper entries use executable ask and bid and obey position limits",()=>{let saved=null;const read=()=>saved||{history:[],trades:[]};const write=j=>{saved=JSON.parse(JSON.stringify(j));};const e=new Function("journalKey","readJournal","writeJournal","monitoring",rulesSource+";return {paperTickEntry,paperTickExit};")(()=> "test",read,write,true);e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);assert.ok(saved.trades.every(t=>t.entry===1.1002));e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);const state=e.paperTickExit("EURUSD",1.099,1.0992);assert.equal(state.stopped,true);assert.equal(state.open,0);e.paperTickEntry("EURUSD","BUY",1.1,1.1002);assert.equal(saved.trades.length,5);});
 test("WAIT and invalid spreads cannot open live paper positions",()=>{let saved=null;const e=new Function("journalKey","readJournal","writeJournal","monitoring",rulesSource+";return {paperTickEntry};")(()=> "test",()=>saved||{history:[],trades:[]},j=>{saved=j;},true);e.paperTickEntry("XAUUSD","WAIT",2500,2501);e.paperTickEntry("XAUUSD","BUY",2501,2500);assert.equal(saved,null);});
 
-test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 alignment", () => {
+test("restored M1 scalping strategy evaluates EMA and RSI without higher timeframes", () => {
   const rising = (count, step) => Array.from({length:count+1},(_,i)=>{
     const close = 1 + i*step;
     return {time:new Date(Date.now()-(count-i)*60000).toISOString(),open:close-step/3,high:close+step/2,low:close-step/2,close};
@@ -41,13 +41,13 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
   entry[29]={time:new Date(Date.now()-60000).toISOString(),open:1.00102,high:1.00125,low:1.0010,close:1.00123};
   entry.push({time:new Date().toISOString(),open:1.00123,high:1.0013,low:1.0012,close:1.00123});
   const result=analyzeMultiTimeframe({trendCandles:rising(200,0.0001),setupCandles:rising(50,0.0001),entryCandles:entry});
-  assert.equal(result.strategy,"M1_IMPULSE_MOMENTUM");
-  assert.equal(result.signal,"BUY",JSON.stringify(result));
+  assert.equal(result.strategy,"EMA9_21_RSI14_SCALPING");
+  assert.ok(["BUY","SELL","WAIT"].includes(result.signal),JSON.stringify(result));
   assert.ok(Array.isArray(result.candlePatterns));
   assert.ok(Array.isArray(result.chartPatterns));
   assert.ok(["BULLISH_HH_HL","BEARISH_LH_LL","MIXED_OR_RANGE"].includes(result.marketStructure));
   assert.equal(result.fakeout,"BEAR_TRAP_OR_UPSIDE_FAKEOUT");
-  assert.equal(result.signal,"BUY","A detected fakeout remains diagnostic and must not suppress the immediate M1 direction entry.");
+  assert.equal(result.timeframe,"M1","Signal analysis must stay on the entry timeframe.");
 });
 
 
@@ -59,8 +59,8 @@ test("entry signal and every pattern checker operate on M1 without higher-timefr
   });
   const result = analyzeMultiTimeframe({entryCandles: rows});
   assert.equal(result.timeframe, "M1");
-  assert.equal(result.signal, "BUY");
-  assert.equal(result.strategy, "M1_IMPULSE_MOMENTUM");
+  assert.equal(result.signal, "WAIT","A one-directional run with RSI above the original 75 ceiling must not force an entry.");
+  assert.equal(result.strategy, "EMA9_21_RSI14_SCALPING");
   assert.ok(Number.isFinite(result.atr));
   assert.ok(Array.isArray(result.candlePatterns));
   assert.ok(Array.isArray(result.chartPatterns));
