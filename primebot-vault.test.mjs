@@ -524,3 +524,75 @@ test("three confirmed losing bot positions trigger the persistent entry lockout"
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("trailing-stop workflow updates only a managed position and exposes broker-confirmed status", async () => {
+  const values = new Map([
+    ["exness-access-host", "https://ap-1.exness.com"],
+    ["engine-instrument", "EURUSD"],
+    ["engine-position-ids", ["9001", "9002", "9003", "9004", "9005"]],
+    ["engine-started-at", new Date(Date.now() - 60000).toISOString()]
+  ]);
+  const positions = Array.from({ length: 5 }, (_, i) => ({
+    position_id: String(9001 + i), instrument: "EURUSD", direction: "buy", volume: "0.01",
+    open_price: "1.10020", current_price: "1.10150", profit: "1.30",
+    stop_loss_price: "1.09920", take_profit_price: "1.10120", state: "open"
+  }));
+  const orders = positions.map((p, i) => ({
+    order_id: String(8001 + i), position_id: p.position_id, order_type: "sltp",
+    state: "placed", stop_loss_price: "1.09920", take_profit_price: "1.10120"
+  }));
+  const now = Date.now();
+  const candles = Array.from({ length: 100 }, (_, i) => {
+    const close = 1.1 + i * 0.00002 + 0.001 * Math.sin(i / 3);
+    return { time: new Date(now - (100 - i) * 300000).toISOString(),
+      bid: { open: close, high: close + 0.0001, low: close - 0.0001, close } };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input), method = init.method || "GET";
+    if (url.includes("/configuration/accounts/123456/account")) {
+      return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
+    }
+    if (url.includes("/instruments/EURUSD/conditions")) {
+      return Response.json({ trade_mode: "full", order_types: ["market"], volume_min: "0.01",
+        volume_max: "100", volume_step: "0.01", contract_size: "100000", point_digits: 5,
+        base_currency: "EUR", quote_currency: "USD", calc_mode: "forex" });
+    }
+    if (url.includes("/snapshot")) return Response.json({
+      account_state: { balance: "50", equity: "56.5" }, positions: [...positions], orders: [...orders]
+    });
+    if (url.includes("/candles") && url.includes("price_type=both")) {
+      return Response.json({ candles: [{ time: new Date().toISOString(),
+        bid: { close: 1.10150 }, ask: { close: 1.10170 } }] });
+    }
+    if (url.includes("/candles")) return Response.json({ candles });
+    if (method === "PATCH" && url.endsWith("/orders/8001")) {
+      const body = JSON.parse(init.body);
+      orders[0].stop_loss_price = body.stop_loss_price;
+      return Response.json({ operation_id: "777", status: "accepted" });
+    }
+    if (url.endsWith("/operations/777")) return Response.json({ status: "confirmed" });
+    throw new Error("Unexpected mocked Exness request: " + method + " " + url);
+  };
+  const storage = {
+    get: async key => values.get(key),
+    put: async (key, value) => values.set(key, value),
+    delete: async key => values.delete(key),
+    getAlarm: async () => values.get("alarm") ?? null,
+    setAlarm: async when => values.set("alarm", when),
+    deleteAlarm: async () => values.delete("alarm")
+  };
+  try {
+    const vault = new PrimeBotVault({ id: { toString: () => "trailing-integration-user" }, storage }, {});
+    await vault.runLiveExecutionCycle(credentials);
+    const states = await storage.get("engine-trailing-status");
+    assert.ok(Array.isArray(Object.values(states)));
+    assert.equal(states["9001"].status, "active-confirmed");
+    assert.equal(states["9001"].stopLossPrice, orders[0].stop_loss_price);
+    const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
+    assert.equal(status.trailingStops[0].status, "active-confirmed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
