@@ -381,7 +381,7 @@ test("live start requires explicit confirmation and an approved instrument", asy
   }
 });
 
-test("background execution opens five FX positions only after Exness confirms each protected order", async () => {
+test("background execution scans all nine symbols and fails closed without a valid multi-timeframe signal and safety clearance", async () => {
   const values = new Map();
   const storage = {
     get: async key => values.get(key),
@@ -442,12 +442,12 @@ test("background execution opens five FX positions only after Exness confirms ea
     }));
     assert.equal(started.status, 200);
     await vault.alarm();
-    assert.equal(submitted.length, 5);
-    assert.ok(submitted.every(order => order.volume === "0.01" && order.stop_loss_price && order.take_profit_price));
+    assert.equal(submitted.length, 0);
     assert.equal((await vault.fetch(new Request("https://vault.internal/status"))).status, 200);
     const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
     assert.equal(status.executionEnabled, true);
-    assert.equal(status.managedPositionIds.length, 5);
+    assert.equal(status.managedPositionIds.length, 0);
+    assert.equal(status.lastExecutionResult.scannedInstruments, 9);
     assert.equal(status.pendingOperation, false);
     assert.equal(values.get("bot-state"), "trading");
   } finally {
