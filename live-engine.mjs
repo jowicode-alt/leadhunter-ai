@@ -50,7 +50,8 @@ export function buildLiveEntryPlan({
   ask,
   lossStreak = 0,
   entryLocked = false,
-  pendingOperation = false
+  pendingOperation = false,
+  globalMaxPositions = 10
 }) {
   const symbol = String(instrument || "").toUpperCase();
   const rule = LIVE_INSTRUMENT_RULES[symbol];
@@ -80,7 +81,10 @@ export function buildLiveEntryPlan({
   if (sides.size > 1 || (sides.size === 1 && !sides.has(side))) {
     return { allowed: false, reason: "Existing positions are not aligned with the current trend; no additional exposure will be opened.", orders: [] };
   }
+  const totalOpen = positions.length;
+  const globalRemaining = Math.max(0, Math.floor(Number(globalMaxPositions)) - totalOpen);
   if (sameSymbol.length >= rule.maxPositions) return { allowed: false, reason: "The maximum simultaneous position limit has been reached.", orders: [] };
+  if (globalRemaining <= 0) return { allowed: false, reason: "The account-wide limit of 10 open positions has been reached.", orders: [] };
 
   const stop = calculateStopLossPrice({
     instrument: symbol, side, volume: rule.volume, accountCurrency,
@@ -91,7 +95,7 @@ export function buildLiveEntryPlan({
     conditions, bid: Number(bid), ask: Number(ask)
   });
 
-  const count = rule.maxPositions - sameSymbol.length;
+  const count = Math.min(rule.maxPositions - sameSymbol.length, globalRemaining);
   const orders = Array.from({ length: count }, () => ({
     instrument: symbol,
     side,
@@ -106,6 +110,8 @@ export function buildLiveEntryPlan({
     reason: orders.length ? "Trend and protective price levels validated." : "No additional positions are required.",
     timeframe: rule.timeframe,
     maxPositions: rule.maxPositions,
+    globalMaxPositions: Math.floor(Number(globalMaxPositions)),
+    totalOpenPositions: totalOpen,
     existingPositions: sameSymbol.length,
     direction: side,
     orders
