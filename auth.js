@@ -57,7 +57,8 @@ function renderBackgroundStatus(data){
   (trading?'Selected pair: '+(data.selectedInstrument||'—')+' · nominal scan interval: 5 seconds; broker/API scheduling can delay cycles. ':'')+
  (data.pendingOperation?'An Exness operation is awaiting broker confirmation. ':'')+
  (data.trailingUpdatePending?'Trailing-stop update awaiting Exness confirmation. ':'')+
- ((data.trailingStops||[]).length?'Trailing stops: '+data.trailingStops.map(t=>t.instrument+' #'+t.positionId+' '+t.status+(t.stopLossPrice?' · SL '+t.stopLossPrice:'')).join(' | ')+'. ':'')+
+ (trading?'Trailing stops are rechecked every execution cycle; rejected or missed updates are surfaced for retry. ':'')+
+ ((data.trailingStops||[]).length?'Trailing stops: '+data.trailingStops.map(t=>t.instrument+' #'+t.positionId+' '+t.status+(t.stopLossPrice?' · SL '+t.stopLossPrice:'')+(t.error?' · '+t.error:'')).join(' | ')+'. ':'')+
  (data.entryRetryAt?'New entries paused until '+new Date(data.entryRetryAt).toLocaleTimeString()+'. ':'')+
  (data.lastExecutionError?'Execution warning: '+data.lastExecutionError:'');
  const streak=Number(data.lossStreak||0);$('loss-lockout-status').textContent=(data.entryLocked?'ENTRY LOCKED · ':'Entries allowed · ')+streak+' consecutive confirmed losing close(s).'+(data.entryLockReason?' '+data.entryLockReason:'');$('reset-loss-lockout').disabled=!data.entryLocked;
