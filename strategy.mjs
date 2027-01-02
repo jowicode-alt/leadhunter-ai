@@ -114,7 +114,7 @@ function rsiSeries(values, period = 14) {
   return out;
 }
 
-function normalizedCompleted(raw, minimum = 205) {
+function normalizedCompleted(raw, minimum = 35) {
   if (!Array.isArray(raw)) throw new Error("Exness returned an invalid multi-timeframe candle list.");
   const rows = raw.slice(0, -1).map(c => ({
     time: c.time ?? c.open_time ?? c.timestamp ?? null,
@@ -169,9 +169,9 @@ function atrValue(candles, period = 14) {
 }
 
 export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles }) {
-  const trend = normalizedCompleted(trendCandles);
-  const setup = normalizedCompleted(setupCandles);
-  const entry = normalizedCompleted(entryCandles);
+  const trend = normalizedCompleted(trendCandles, 200);
+  const setup = normalizedCompleted(setupCandles, 50);
+  const entry = normalizedCompleted(entryCandles, 15);
   const tc = trend.map(c=>c.close), sc = setup.map(c=>c.close);
   const t50 = emaSeries(tc,50).at(-1), t200 = emaSeries(tc,200).at(-1);
   const s20 = emaSeries(sc,20).at(-1), s50 = emaSeries(sc,50).at(-1);
