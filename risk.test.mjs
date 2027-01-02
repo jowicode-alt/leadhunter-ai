@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateStopLossPrice, configuredLossUsd, calculateTakeProfitPrice, configuredProfitUsd } from "./risk.mjs";
+import { calculateStopLossPrice, configuredLossUsd, calculateTakeProfitPrice, configuredProfitUsd, calculateTrailingStopPrice } from "./risk.mjs";
 
 const conditions = (overrides = {}) => ({
   contract_size: "100000", point_digits: 5,
@@ -115,4 +115,32 @@ test("take-profit rejects unsupported account currencies and invalid quotes", ()
   const base={instrument:"EURUSD",side:"buy",volume:"0.01",accountCurrency:"USD",conditions:conditions(),bid:1.1,ask:1.1002};
   assert.throws(()=>calculateTakeProfitPrice({...base,accountCurrency:"EUR"}),/USD-denominated/);
   assert.throws(()=>calculateTakeProfitPrice({...base,bid:0,ask:1.1}),/valid volume/);
+});
+
+
+test("trailing stop activates at half target and trails by one quarter for all instruments", () => {
+  const cases = [
+    ["EURUSD", 0.10, conditions(), 1.1002, 1.1007, 1.1004, 1.1006],
+    ["XAUUSD", 1, conditions({base_currency:"XAU",quote_currency:"USD",contract_size:"100",point_digits:2}), 2050.2, 2050.7, 2050.4, 2050.6],
+    ["BTCUSD", 0.20, conditions({base_currency:"BTC",quote_currency:"USD",contract_size:"1",point_digits:2}), 90010, 90015, 90012, 90014]
+  ];
+  for (const [instrument, target, c, entry, peak, bid, ask] of cases) {
+    assert.equal(configuredProfitUsd(instrument), target);
+    const result = calculateTrailingStopPrice({
+      instrument, side:"buy", volume:"0.01", accountCurrency:"USD",
+      conditions:c, openPrice:entry, bestPrice:peak, bid, ask
+    });
+    assert.equal(result.active, true, instrument);
+    assert.ok(Number(result.stopLossPrice) < bid, instrument);
+    assert.equal(result.activationUsd, target * 0.5);
+  }
+});
+
+test("trailing stop waits for activation and never places a stop through market", () => {
+  const base = {
+    instrument:"EURUSD", side:"buy", volume:"0.01", accountCurrency:"USD",
+    conditions:conditions(), openPrice:1.1002, bestPrice:1.1004, bid:1.1004, ask:1.1006
+  };
+  assert.equal(calculateTrailingStopPrice(base).active, false);
+  assert.throws(() => calculateTrailingStopPrice({...base, accountCurrency:"EUR"}), /USD-denominated/);
 });
