@@ -291,10 +291,15 @@ export function analyzeMultiTimeframe({ trendCandles, setupCandles, entryCandles
   const bearishPattern = candlePatterns.some(p => ["BEARISH_ENGULFING","SHOOTING_STAR","BEARISH_MARUBOZU","INSIDE_BAR_BEARISH_BREAKDOWN","EVENING_STAR","THREE_BLACK_CROWS_CANDIDATE"].includes(p));
   const bullishStructure = structure === "BULLISH_HH_HL";
   const bearishStructure = structure === "BEARISH_LH_LL";
-  const bullishBias = upTrend || (trend50 > trend200 && setupBullish);
-  const bearishBias = downTrend || (trend50 < trend200 && setupBearish);
-  const bullishMomentum = entryFast > entrySlow && rsi >= 51 && (bullish || bullishPattern || bullishStructure);
-  const bearishMomentum = entryFast < entrySlow && rsi <= 49 && (bearish || bearishPattern || bearishStructure);
+  // Scalping bias: accept either aligned higher-timeframe trend or M5 setup trend,
+  // but never trade directly against both. M1 momentum triggers entries without
+  // waiting for a fresh EMA crossover or an unusually large breakout candle.
+  const bullishBias = (upTrend || setupBullish) && !(trend50 < trend200 && setupBearish);
+  const bearishBias = (downTrend || setupBearish) && !(trend50 > trend200 && setupBullish);
+  const bullishMomentum = entryFast > entrySlow && rsi >= 50 && last.close >= entryFast &&
+    (bullish || bullishPattern || bullishStructure);
+  const bearishMomentum = entryFast < entrySlow && rsi <= 50 && last.close <= entryFast &&
+    (bearish || bearishPattern || bearishStructure);
   let signal = "WAIT";
   let reason = "Waiting for M1 momentum to align with the higher-timeframe direction.";
   if (!fresh) reason = "Latest completed M1 candle is stale; entries paused.";
