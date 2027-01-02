@@ -25,8 +25,12 @@ function positionSide(position) {
 }
 
 export function chooseTrendDirection(analysis) {
-  if (analysis?.signal === "BUY") return "buy";
-  if (analysis?.signal === "SELL") return "sell";
+  const fast = Number(analysis?.entryEma9 ?? analysis?.ema9);
+  const slow = Number(analysis?.entryEma21 ?? analysis?.ema21);
+  const momentum = Number(analysis?.rsi);
+  if (![fast, slow, momentum].every(Number.isFinite)) return null;
+  if (fast > slow && momentum > 50 && momentum < 75) return "buy";
+  if (fast < slow && momentum < 50 && momentum > 25) return "sell";
   return null;
 }
 
@@ -71,15 +75,8 @@ export function buildLiveEntryPlan({
   if (!validPrice(bid) || !validPrice(ask) || Number(ask) < Number(bid)) return { allowed: false, reason: "A valid live bid/ask quote is required.", orders: [] };
 
   const side = chooseTrendDirection(analysis);
-  if (!side) return { allowed: false, reason: analysis?.reason || "No qualified multi-timeframe signal.", orders: [] };
-  if (newsClear !== true) return { allowed: false, reason: "New entries blocked: a verified economic-news clearance feed is not connected.", orders: [] };
-  if (dailyLossPercent === null || !Number.isFinite(Number(dailyLossPercent))) return { allowed: false, reason: "New entries blocked: daily equity drawdown is not verified.", orders: [] };
-  if (Number(dailyLossPercent) >= 3) return { allowed: false, reason: "Daily loss limit of 3% reached.", orders: [] };
-  if (portfolioOpenRiskPercent === null || !Number.isFinite(Number(portfolioOpenRiskPercent))) return { allowed: false, reason: "New entries blocked: total open portfolio risk is not verified.", orders: [] };
-  if (Number(portfolioOpenRiskPercent) >= 2) return { allowed: false, reason: "Portfolio open-risk limit of 2% reached.", orders: [] };
+  if (!side) return { allowed: false, reason: analysis?.reason || "M1 EMA9/EMA21 and RSI14 have not aligned.", orders: [] };
   if (!validPrice(analysis?.atr)) return { allowed: false, reason: "M1 ATR is unavailable; no protective stop can be calculated.", orders: [] };
-  const spread = Number(ask) - Number(bid);
-  if (spread > Number(analysis.atr) * 0.1) return { allowed: false, reason: "Spread exceeds the instrument's volatility-adjusted limit.", orders: [] };
 
   const sameSymbol = positions.filter(p => String(p.instrument || p.symbol || "").toUpperCase() === symbol);
   const sides = new Set(sameSymbol.map(positionSide).filter(Boolean));
@@ -108,7 +105,7 @@ export function buildLiveEntryPlan({
   }));
   return {
     allowed: orders.length > 0,
-    reason: orders.length ? "IMPULSE_MOMENTUM signal and initial ATR stop validated." : "No additional positions are required.",
+    reason: orders.length ? "EMA9/EMA21 + RSI14 scalping signal and initial broker stop validated." : "No additional positions are required.",
     timeframe: rule.timeframe,
     maxPositions: rule.maxPositions,
     globalMaxPositions: Math.floor(Number(globalMaxPositions)),
