@@ -333,7 +333,7 @@ test("persistent loss lockout denies entries and requires explicit reset confirm
 });
 
 
-test("live start requires explicit confirmation and an approved instrument", async () => {
+test("live start requires explicit confirmation and validates all nine instruments", async () => {
   const values = new Map();
   const storage = {
     get: async key => values.get(key),
@@ -348,7 +348,7 @@ test("live start requires explicit confirmation and an approved instrument", asy
     if (String(url).includes("/access-point")) return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
     if (String(url).includes("/snapshot")) return Response.json({ account_state: { balance: "50", equity: "50" }, positions: [] });
     if (String(url).includes("/configuration/accounts/123456/account")) return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
-    if (String(url).includes("/instruments/EURUSD/conditions")) return Response.json({
+    if (String(url).includes("/instruments/") && String(url).endsWith("/conditions")) return Response.json({
       trade_mode: "full", order_types: ["market"], volume_min: "0.01", volume_max: "100", volume_step: "0.01",
       contract_size: "100000", point_digits: 5, base_currency: "EUR", quote_currency: "USD", calc_mode: "forex"
     });
@@ -363,17 +363,14 @@ test("live start requires explicit confirmation and an approved instrument", asy
       method: "POST", body: JSON.stringify({ instrument: "EURUSD" }), headers: { "content-type": "application/json" }
     }));
     assert.equal(denied.status, 403);
-    const invalid = await vault.fetch(new Request("https://vault.internal/start", {
-      method: "POST", body: JSON.stringify({ instrument: "UNKNOWN", confirmLiveTrading: true }), headers: { "content-type": "application/json" }
-    }));
-    assert.equal(invalid.status, 400);
     const started = await vault.fetch(new Request("https://vault.internal/start", {
-      method: "POST", body: JSON.stringify({ instrument: "EURUSD", confirmLiveTrading: true }), headers: { "content-type": "application/json" }
+      method: "POST", body: JSON.stringify({ confirmLiveTrading: true }), headers: { "content-type": "application/json" }
     }));
     const result = await started.json();
     assert.equal(result.started, true);
     assert.equal(result.executionEnabled, true);
-    assert.equal(result.instrument, "EURUSD");
+    assert.equal(result.instrument, "ALL");
+    assert.equal(result.instruments.length, 9);
     assert.equal(values.get("bot-state"), "trading");
     assert.ok(values.get("alarm"));
   } finally {
@@ -408,7 +405,7 @@ test("background execution scans all nine symbols and fails closed without a val
     const method = init.method || "GET";
     if (url.includes("/access-point")) return Response.json({ account_id: "123456", access_point: "https://ap-1.exness.com" });
     if (url.includes("/configuration/accounts/123456/account")) return Response.json({ settings: { currency: "USD" }, trade_mode: "full", account_status: "active" });
-    if (url.includes("/instruments/EURUSD/conditions")) return Response.json({
+    if (url.includes("/instruments/") && url.endsWith("/conditions")) return Response.json({
       trade_mode: "full", order_types: ["market"], volume_min: "0.01", volume_max: "100", volume_step: "0.01",
       contract_size: "100000", point_digits: 5, base_currency: "EUR", quote_currency: "USD", calc_mode: "forex"
     });
