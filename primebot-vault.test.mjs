@@ -564,9 +564,11 @@ test("trailing-stop workflow updates only a managed position and exposes broker-
         bid: { close: 1.10150 }, ask: { close: 1.10170 } }] });
     }
     if (url.includes("/candles")) return Response.json({ candles });
-    if (method === "PATCH" && url.endsWith("/orders/8001")) {
+    if (method === "PATCH" && /\/orders\/\d+$/.test(url)) {
       const body = JSON.parse(init.body);
-      orders[0].stop_loss_price = body.stop_loss_price;
+      const orderId = url.split("/").pop();
+      const order = orders.find(item => item.order_id === orderId);
+      order.stop_loss_price = body.stop_loss_price;
       return Response.json({ operation_id: "777", status: "accepted" });
     }
     if (url.endsWith("/operations/777")) return Response.json({ status: "confirmed" });
@@ -585,7 +587,7 @@ test("trailing-stop workflow updates only a managed position and exposes broker-
     await vault.runLiveExecutionCycle(credentials);
     const states = await storage.get("engine-trailing-status");
     assert.ok(Array.isArray(Object.values(states)));
-    assert.equal(states["9001"].status, "active-confirmed");
+    assert.equal(Object.values(states).filter(state => state.status === "active-confirmed").length, 5);
     assert.equal(states["9001"].stopLossPrice, orders[0].stop_loss_price);
     const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
     assert.equal(status.trailingStops[0].status, "active-confirmed");
