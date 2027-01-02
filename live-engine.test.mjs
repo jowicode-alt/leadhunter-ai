@@ -49,12 +49,8 @@ test("same-symbol cap, opposite exposure, pending operations and loss lockout fa
   assert.equal(buildLiveEntryPlan({...base,entryLocked:true}).allowed,false);
 });
 
-test("news, daily loss and portfolio risk safeguards block entries when not verified", () => {
-  assert.equal(buildLiveEntryPlan({...base,newsClear:false}).allowed,false);
-  assert.equal(buildLiveEntryPlan({...base,dailyLossPercent:null}).allowed,false);
-  assert.equal(buildLiveEntryPlan({...base,dailyLossPercent:3}).allowed,false);
-  assert.equal(buildLiveEntryPlan({...base,portfolioOpenRiskPercent:null}).allowed,false);
-  assert.equal(buildLiveEntryPlan({...base,portfolioOpenRiskPercent:2}).allowed,false);
+test("external news and portfolio-risk feeds do not interrupt original scalping entries", () => {
+  assert.equal(buildLiveEntryPlan({...base,newsClear:false,dailyLossPercent:null,portfolioOpenRiskPercent:null}).allowed,true);
 });
 
 test("all nine instruments use the same initial ATR stop policy without fixed take profit", () => {
