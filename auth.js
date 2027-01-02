@@ -43,7 +43,7 @@ async function backgroundRequest(method,path,payload){const token=await signedIn
 async function saveBackgroundCredentials(payload,replace=false){if(!replace){const current=await backgroundRequest('GET','/api/background/status');if(current.credentialsStored&&current.accountId===payload.accountId){if(current.backgroundState==='monitoring')await backgroundRequest('POST','/api/background/monitor/stop',{});const latest=current.backgroundState==='monitoring'?await backgroundRequest('GET','/api/background/status'):current;renderBackgroundStatus(latest);return {stored:true,reused:true};}}const result=await backgroundRequest('PUT','/api/background/credentials',payload);return result;}
 let liveTradingActive=false;
 function renderBackgroundStatus(data){
- const trading=data.backgroundState==='trading';liveTradingActive=trading;
+ const trading=data.backgroundState==='trading';liveTradingActive=trading;$('bot-pair').disabled=trading;if(trading&&data.selectedInstrument)$('bot-pair').value=data.selectedInstrument;
  $('live-engine-start').disabled=trading||!data.credentialsStored;$('live-engine-stop').disabled=!trading;
  $('start-bot').disabled=!data.credentialsStored&&!brokerSession;
  $('start-bot').querySelector('strong').textContent=trading?'STOP':'START';
@@ -109,7 +109,7 @@ $('analysis-form').onsubmit=async e=>{
 const riskIds=['risk-percent','risk-reward','risk-max','risk-daily'];
 function loadRisk(){try{const v=JSON.parse(localStorage.getItem('primebot-risk-'+(signedInUser?.uid||''))||'{}');for(const id of riskIds)if(v[id])$(id).value=v[id];}catch{}}
 $('risk-form').onsubmit=e=>{e.preventDefault();try{localStorage.setItem('primebot-risk-'+(signedInUser?.uid||''),JSON.stringify(Object.fromEntries(riskIds.map(id=>[id,$(id).value]))));$('risk-status').textContent='Settings saved.';}catch{$('risk-status').textContent='Could not save settings.';}};
-$('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();const p=$('bot-pair').value;$('pair-limit').textContent=p==='BTCUSD'?'0.01 lot · Maximum 2 open BTCUSD positions.':p==='XAUUSD'?'0.01 lot · Maximum 1 open XAUUSD position.':p?'0.01 lot · Maximum 5 open '+p+' positions.':'0.01 lot · Select one pair to trade at a time.';if(liveTradingActive&&p!==$('bot-pair').value)$('live-engine-status').textContent='Stop execution before changing the selected pair.';};
+$('bot-pair').onchange=()=>{if(monitoring)stopMonitoring();const p=$('bot-pair').value;$('pair-limit').textContent=p==='BTCUSD'?'0.01 lot · Maximum 2 open BTCUSD positions.':p==='XAUUSD'?'0.01 lot · Maximum 1 open XAUUSD position.':p?'0.01 lot · Maximum 5 open '+p+' positions.':'0.01 lot · Select one pair to trade at a time.';if(liveTradingActive){$('live-engine-status').textContent='Stop execution before changing the selected pair.';}};
 let monitoring=false,monitorTimer=null,monitorGeneration=0,paperSignal=null,quotePair=null;
 const previousSignals=new Map();
 function stopMonitoring(reset=false){
