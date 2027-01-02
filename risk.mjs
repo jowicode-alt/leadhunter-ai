@@ -196,3 +196,24 @@ export function calculateTrailingStopPrice({ instrument, side, volume, accountCu
   }
   return { active: true, stopLossPrice, activationUsd, targetUsd, trailDistance };
 }
+
+
+export function calculateAtrInitialStopLoss({ side, entryPrice, atr, conditions, multiplier = 1.5 }) {
+  const entry=positive(entryPrice), volatility=positive(atr);
+  const digits=Number(conditions?.point_digits);
+  if(!["buy","sell"].includes(side) || !entry || !volatility ||
+      !Number.isInteger(digits) || digits<0 || digits>10 || !positive(multiplier)) {
+    throw new Error("Valid entry, M5 ATR, direction and Exness price precision are required for the initial stop.");
+  }
+  const distance=volatility*multiplier;
+  const raw=side==="buy" ? entry-distance : entry+distance;
+  const scale=10**digits;
+  const units=side==="buy" ? Math.ceil(raw*scale-1e-9) : Math.floor(raw*scale+1e-9);
+  const stopLossPrice=(units/scale).toFixed(digits);
+  if(!positive(stopLossPrice)) throw new Error("Calculated ATR stop is invalid.");
+  const minDistance=Number(conditions?.stops_level ?? conditions?.minimum_stop_distance ?? 0);
+  if(Number.isFinite(minDistance) && minDistance>0 && distance<minDistance) {
+    throw new Error("ATR stop is inside Exness minimum stop distance; order blocked.");
+  }
+  return { stopLossPrice, distance, atr:volatility, multiplier };
+}
