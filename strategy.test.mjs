@@ -49,3 +49,20 @@ test("impulse strategy confirms an aggressive bullish M1 breakout with M15/M5 al
   assert.equal(result.fakeout,"BEAR_TRAP_OR_UPSIDE_FAKEOUT");
   assert.equal(result.signal,"BUY","A detected fakeout remains diagnostic and must not suppress the immediate M1 direction entry.");
 });
+
+
+test("entry signal and every pattern checker operate on M1 without higher-timeframe candles", () => {
+  const now = Date.now();
+  const rows = Array.from({length: 40}, (_, i) => {
+    const close = 100 + i * 0.2;
+    return {time: new Date(now - (39-i)*60000).toISOString(), open: close - 0.08, high: close + 0.12, low: close - 0.12, close};
+  });
+  const result = analyzeMultiTimeframe({entryCandles: rows});
+  assert.equal(result.timeframe, "M1");
+  assert.equal(result.signal, "BUY");
+  assert.equal(result.strategy, "M1_IMPULSE_MOMENTUM");
+  assert.ok(Number.isFinite(result.atr));
+  assert.ok(Array.isArray(result.candlePatterns));
+  assert.ok(Array.isArray(result.chartPatterns));
+  assert.ok(Array.isArray(result.reversalPatterns));
+});
