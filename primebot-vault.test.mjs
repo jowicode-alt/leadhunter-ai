@@ -378,7 +378,7 @@ test("live start requires explicit confirmation and validates only the selected 
   }
 });
 
-test("background execution scans only the selected pair and fails closed without a valid impulse signal and safety clearance", async () => {
+test("background execution opens the selected pair using the restored EMA RSI scalping signal", async () => {
   const values = new Map();
   const storage = {
     get: async key => values.get(key),
@@ -439,11 +439,11 @@ test("background execution scans only the selected pair and fails closed without
     }));
     assert.equal(started.status, 200);
     await vault.alarm();
-    assert.equal(submitted.length, 0);
+    assert.equal(submitted.length, 1);
     assert.equal((await vault.fetch(new Request("https://vault.internal/status"))).status, 200);
     const status = await (await vault.fetch(new Request("https://vault.internal/status"))).json();
     assert.equal(status.executionEnabled, true);
-    assert.equal(status.managedPositionIds.length, 0);
+    assert.equal(status.managedPositionIds.length, 1);
     assert.equal(status.lastExecutionResult.scannedInstruments, 1);
     assert.equal(status.pendingOperation, false);
     assert.equal(values.get("bot-state"), "trading");
