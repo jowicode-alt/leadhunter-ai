@@ -538,6 +538,8 @@ export class PrimeBotVault {
         lastExecutionError: await this.ctx.storage.get("engine-last-error") || null,
         pendingOperation: Boolean(await this.ctx.storage.get("engine-pending-operation")),
         managedPositionIds: await this.ctx.storage.get("engine-position-ids") || [],
+        trailingStops: Object.values(await this.ctx.storage.get("engine-trailing-status") || {}),
+        trailingUpdatePending: Boolean(await this.ctx.storage.get("engine-trailing-pending")),
         entryRetryAt: await this.ctx.storage.get("engine-entry-retry-at") || null
       });
     }
