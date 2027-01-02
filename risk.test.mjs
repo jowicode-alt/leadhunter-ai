@@ -139,7 +139,7 @@ test("trailing stop activates at half target and trails by one quarter for all i
 test("trailing stop waits for activation and never places a stop through market", () => {
   const base = {
     instrument:"EURUSD", side:"buy", volume:"0.01", accountCurrency:"USD",
-    conditions:conditions(), openPrice:1.1002, bestPrice:1.1004, bid:1.1004, ask:1.1006
+    conditions:conditions(), openPrice:1.1002, bestPrice:1.10022, bid:1.1004, ask:1.1006
   };
   assert.equal(calculateTrailingStopPrice(base).active, false);
   assert.throws(() => calculateTrailingStopPrice({...base, accountCurrency:"EUR"}), /USD-denominated/);
